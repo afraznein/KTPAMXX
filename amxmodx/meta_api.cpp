@@ -1086,6 +1086,10 @@ void SV_DropClient_PostHook(CPlayer *pPlayer, qboolean crash, const char *buffer
 			--g_players_num;
 		}
 
+		// A pending putinserver belongs to this session; the slot's next occupant gets its own.
+		if (pPlayer->index >= 1 && pPlayer->index <= 32)
+			g_putinserver_mask &= ~(1u << (pPlayer->index - 1));
+
 		pPlayer->Disconnect();
 		executeForwards(FF_ClientRemove, pPlayer->index, TRUE, buffer);
 	}
