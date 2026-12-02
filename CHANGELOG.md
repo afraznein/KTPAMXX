@@ -15,6 +15,15 @@ recovery re-`Init`ed every slot (`ingame = false`), and DODX counted nothing for
 map. It now tears down only when `pfnIsMapValid` accepts the target, the same test core latches
 `g_bMapChangeInProgress` on. An admin `changelevel` never reached this hook and is unchanged.
 
+### Fixed - dodx: two flags taken inside the score deferral each keep their own CP
+
+A capture's `ObjScore` arrives before its `SetObj`, so the score was marked pending and resolved
+about 0.25 s later from `g_lastCapturedCP`, the most recent flip. A second flag flipping inside
+that window took the first flag's cappers too, so `dod_score_event` (and KTPScoreTracker's CP
+name) reported the second flag for both. `Client_SetObj` now hands each pending score the CP that
+flipped right after it; the send-time read of the last flip stays as the fallback when no flip
+followed.
+
 ### Fixed - dodx: the stats-pause flag is cleared on every map activate
 
 `g_bStatsPaused` was cleared only by KTPMatchHandler's `plugin_init`. `DODX_OnSV_ActivateServer`

@@ -761,6 +761,15 @@ void Client_SetObj(void* mValue)
 			{
 				g_lastCapturedCP = id;
 				g_lastCapturedTime = gpGlobals->time;
+
+				// Claim the scores waiting on this flip now; read from the global at send
+				// time, a second flip inside the 0.25 s deferral would take them too.
+				for (int i = 1; i <= gpGlobals->maxClients; ++i)
+				{
+					CPlayer *pScorer = GET_PLAYER_POINTER_I(i);
+					if (pScorer->lastScoreCP == -2)
+						pScorer->lastScoreCP = id;
+				}
 				if (iFCPCaptured >= 0)
 					MF_ExecuteForward(iFCPCaptured, id, newOwner, oldOwner);
 			}

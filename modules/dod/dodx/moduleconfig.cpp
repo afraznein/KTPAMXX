@@ -661,7 +661,8 @@ static void DODX_SendPendingScore(CPlayer *pPlayer)
 	pPlayer->sendScore = 0;
 
 	// ObjScore fires BEFORE SetObj in DoD, so lastScoreCP=-2 means "ObjScore was
-	// received but SetObj hasn't set g_lastCapturedCP yet". By now it has.
+	// received but SetObj hasn't set g_lastCapturedCP yet". Client_SetObj normally claims
+	// it on the flip; still -2 here means no flip followed, so fall back to the last one.
 	if (pPlayer->lastScoreCP == -2)
 	{
 		// Negative delta = server time restarted (map change), not a fresh capture.
