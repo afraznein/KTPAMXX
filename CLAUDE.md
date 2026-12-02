@@ -87,8 +87,8 @@ and the engine `Host_Error`s, because `PF_ForceUnmodified` only accepts a new fi
 and leaves the hook armed for the real load. Do not remove or loosen that condition, and
 keep any new once-per-map work in this hook behind it. `GetState()` needs the full
 `IRehldsServerData` vtable in the vendored `public/resdk/engine/rehlds_interfaces.h`;
-`header-drift.yml` does not check that class, so compare it slot by slot against
-KTP-ReHLDS if you touch it.
+`header-drift.yml` prefix-checks that class against KTP-ReHLDS
+(`scripts/check_vtable_prefix.py`), so a reorder or mid-class insert fails CI.
 
 The `KTPAMX_InitAsRehldsExtension` fallback (`if (!g_bExtPrecacheProcessed)`) runs
 `plugin_precache` without `ENGINE_FORCE_UNMODIFIED`, so it cannot hit this error.
@@ -102,7 +102,8 @@ Host_Error: PF_ForceUnmodified: 'models/player/axis-inf/axis-inf.mdl' Precache c
 It comes after the disconnect lines and KTPFileChecker's `Loaded <N> file consistency checks`,
 with no `Loading map` in between. LinuxGSM respawns the instance on its own,
 and a core lands in `/tmp`. The Tier-2 suite does not reproduce teardown-time precache, so a
-green run does not prove the gate still holds.
+green Tier-2 run does not prove the gate still holds; `scripts/test_precache_gate.py` (run in
+`ci.yml`) holds its shape in source.
 
 ## Key Include Files
 | Include | Purpose |
