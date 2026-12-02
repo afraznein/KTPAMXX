@@ -301,7 +301,7 @@ native dodx_set_match_id(const matchId[]);
  *
  * @param output    Buffer to store match ID
  * @param maxlen    Maximum buffer length
- * @return          Length of match ID string, 0 if not set
+ * @return          Length of match ID string, 0 if not set (output is then set to an empty string)
  */
 native dodx_get_match_id(output[], maxlen);
 

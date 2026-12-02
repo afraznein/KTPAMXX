@@ -488,8 +488,13 @@ static cell AMX_NATIVE_CALL dodx_set_match_id(AMX *amx, cell *params)
 // Returns: Length of match ID string, 0 if not set
 static cell AMX_NATIVE_CALL dodx_get_match_id(AMX *amx, cell *params)
 {
+	// Clear the caller's buffer too, or one reused across calls keeps the last id.
 	if (g_szMatchId[0] == '\0')
+	{
+		if (params[2] >= 0)
+			MF_SetAmxString(amx, params[1], "", params[2]);
 		return 0;
+	}
 
 	return MF_SetAmxString(amx, params[1], g_szMatchId, params[2]);
 }
