@@ -661,7 +661,8 @@ static void DODX_SendPendingScore(CPlayer *pPlayer)
 	pPlayer->sendScore = 0;
 
 	// ObjScore fires BEFORE SetObj in DoD, so lastScoreCP=-2 means "ObjScore was
-	// received but SetObj hasn't set g_lastCapturedCP yet". By now it has.
+	// received but SetObj hasn't set g_lastCapturedCP yet". Client_SetObj normally claims
+	// it on the flip; still -2 here means no flip followed, so fall back to the last one.
 	if (pPlayer->lastScoreCP == -2)
 	{
 		// Negative delta = server time restarted (map change), not a fresh capture.
@@ -2608,6 +2609,14 @@ static void DODX_OnSV_Spawn_f(IVoidHookChain<> *chain)
 // This is our opportunity to disable message processing before pointers go stale
 static void DODX_OnChangelevel(IVoidHookChain<const char *, const char *> *chain, const char *s1, const char *s2)
 {
+	// Host_Changelevel_f drops an unknown map and play continues, so tearing down
+	// for it would leave the rest of the map unscored. Same test core latches on.
+	if (!s1 || (g_engfuncs.pfnIsMapValid && !(*g_engfuncs.pfnIsMapValid)((char *)s1)))
+	{
+		chain->callNext(s1, s2);
+		return;
+	}
+
 	// KTP: CRITICAL - Disable message processing BEFORE changelevel
 	// This prevents crashes from stale pointers during map transition
 	g_bServerActive = false;
@@ -2644,6 +2653,10 @@ static void DODX_OnSV_ActivateServer(IVoidHookChain<int> *chain, int runPhysics)
 	// KTPMatchHandler reads scores during its changelevel hook for half-time save.
 	AlliesScore = 0;
 	AxisScore = 0;
+
+	// A pause left over from the last map would keep every stat off on this one if
+	// no plugin clears it. Runs before callNext, so ahead of any plugin_init.
+	g_bStatsPaused = false;
 
 	// KTP: Per-map resets that ServerDeactivate does — it is Metamod-only, so in
 	// extension mode these carry over. A stale g_lastCapturedTime from the previous

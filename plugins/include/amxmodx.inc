@@ -2570,6 +2570,9 @@ native callfunc_end();
  * @param id        Client index
  * @param filename  Detected file
  * @param reason    Buffer storing the disconnect reason (can be overwritten)
+ *                  In ReHLDS extension mode (no Metamod) it is always empty and
+ *                  anything written to it is discarded: the engine asks for the
+ *                  reason only after this forward has decided the kick.
  *
  * @return          PLUGIN_CONTINUE to let the engine kick the client
  *                  PLUGIN_HANDLED to block the inconsistency kick

@@ -84,7 +84,9 @@ if ! python3 -c "import ambuild2" 2>/dev/null; then
     echo "AMBuild not found. Installing..."
 
     if [ ! -d "support/ambuild" ]; then
-        echo "ERROR: AMBuild directory not found. Run checkout-deps.sh first"
+        # Same AMBuild commit CI pins (AMBUILD_SHA in .github/workflows/ci.yml).
+        echo "ERROR: AMBuild is not installed in $VENV_DIR. Install the pinned build with:"
+        echo "  pip install 'git+https://github.com/alliedmodders/ambuild.git@5b0aa725beef33c9cf6a1b00659a010c3d9120d3'"
         exit 1
     fi
 
@@ -96,6 +98,14 @@ else
     echo "AMBuild already installed!"
 fi
 echo ""
+
+# public/amtl is a submodule. A non-recursive clone leaves it empty and the compile
+# then fails deep inside on amtl/am-string.h, so check for it before configuring.
+if [ ! -f "public/amtl/amtl/am-string.h" ]; then
+    echo "ERROR: the public/amtl submodule is not checked out."
+    echo "Fix: git submodule update --init   (or clone with --recursive)"
+    exit 1
+fi
 
 # Set environment variables
 # Metamod headers are vendored at third_party/metamod/ since 2.7.14;
@@ -228,20 +238,8 @@ if [ -f "$BINARY_PATH" ] && [ "$BINARY_PATH" -nt "$BUILD_STAMP" ]; then
                 echo "  !! SKIPPED dodx_ktp_i386.so -- predates this run, not staging a stale module."
             fi
 
-            # configure.py runs --no-plugins, so stats_logging.amxx is NEVER built
-            # here -- an unfreshened copy is whatever the checkout happened to
-            # carry, and it used to overwrite the staged artifact unconditionally.
-            STATS_LOGGING_PATH="plugins/dod/stats_logging.amxx"
-            if [ -f "$STATS_LOGGING_PATH" ] && [ "$STATS_LOGGING_PATH" -nt "$BUILD_STAMP" ]; then
-                mkdir -p "$DEPLOY_DIR/dod/addons/ktpamx/plugins"
-                if ! cp "$STATS_LOGGING_PATH" "$DEPLOY_DIR/dod/addons/ktpamx/plugins/"; then
-                    echo "ERROR: failed to copy $STATS_LOGGING_PATH into the staging tree."
-                    exit 1
-                fi
-                echo "  -> Copied stats_logging.amxx"
-            elif [ -f "$STATS_LOGGING_PATH" ]; then
-                echo "  !! SKIPPED stats_logging.amxx -- predates this run, not staging a stale plugin."
-            fi
+            # Plugins (stats_logging, admin) are built and staged separately; this
+            # script runs configure.py --no-plugins and stages no .amxx.
 
             echo ""
             echo "Files staged at: $DEPLOY_DIR/dod/addons/ktpamx/"

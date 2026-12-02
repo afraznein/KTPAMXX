@@ -115,6 +115,8 @@ scripts/*.py
 !scripts/test_score_send_before_pause.py
 !scripts/test_amxxpc_image_zeroinit.py
 !scripts/test_voice_signal_allowlist.py
+!scripts/test_precache_gate.py
+!scripts/check_vtable_prefix.py
 
 # Build output directories
 obj-linux/

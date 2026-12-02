@@ -206,6 +206,7 @@ KTP AMX registers these hooks when running as a ReHLDS extension:
 **Extension Mode Limitations:**
 - Metamod plugin management unavailable (`LOAD_PLUGIN`, `UNLOAD_PLUGIN`)
 - Fakemeta module's Metamod-specific functions are no-ops
+- `amxx.cfg` and `AutoExecConfig` files run once per process, not on every map change as under Metamod; put a per-map value in a per-map config (`configs/maps/`)
 
 ---
 

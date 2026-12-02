@@ -9,8 +9,12 @@ name: CI
 # configure.py dropped its --metamod option. We don't clone metamod-hl1 here.
 #
 # Windows MSVC is intentionally dropped: we don't ship a Windows KTPAMXX build.
-# Plugin compilation (.sma → .amxx) is skipped here and validated separately via
-# KTPInfrastructure's `make build-plugins` target, which the pre-push hook runs.
+# The in-tree plugins that ship (stats_logging, admin) are compiled after the build
+# with this PR's own amxxpc. Other plugins are validated via KTPInfrastructure's
+# `make build-plugins` target, which the pre-push hook runs.
+#
+# KTPHLSDK and AMBuild are pinned by SHA so a push to either cannot change what this
+# builds. Move a pin deliberately, in its own commit, like the reusable-workflow refs.
 
 on:
   workflow_dispatch:
@@ -40,21 +44,33 @@ jobs:
             cxx: g++-9
             extra_install: gcc-9-multilib g++-9-multilib
     name: linux-${{ matrix.cc }}
+    env:
+      KTPHLSDK_SHA: fae0a01ead1a54a25eca87e6906a04e96947f6fe
+      AMBUILD_SHA: 5b0aa725beef33c9cf6a1b00659a010c3d9120d3
     steps:
+      # Full history: the build number is `git rev-list --count`, and generate_headers.py
+      # refuses a shallow clone rather than stamp a truncated one.
       - name: Checkout KTPAMXX
         uses: actions/checkout@v6
         with:
           submodules: recursive
+          fetch-depth: 0
           path: KTPAMXX
 
       - name: Checkout KTPhlsdk (KTP fork — adds pfnClientCvarChanged)
         uses: actions/checkout@v6
         with:
           repository: afraznein/KTPHLSDK
+          ref: ${{ env.KTPHLSDK_SHA }}
           path: KTPhlsdk
 
       - name: Clone AMBuild
-        run: git clone --depth=1 https://github.com/alliedmodders/ambuild.git ambuild
+        run: |
+          set -e
+          git init -q ambuild
+          git -C ambuild fetch -q --depth=1 https://github.com/alliedmodders/ambuild.git "$AMBUILD_SHA"
+          git -C ambuild checkout -q FETCH_HEAD
+          test "$(git -C ambuild rev-parse HEAD)" = "$AMBUILD_SHA"
 
       - uses: actions/setup-python@v6
         with:
@@ -74,6 +90,16 @@ jobs:
       - name: Test re-entry depth guards
         working-directory: KTPAMXX
         run: python3 scripts/test_reentry_guards.py
+
+      # Selftest first, for the same reason as the gates above. The Tier-2 suite cannot
+      # reproduce teardown-time precache, so this is what holds the ss_loading gate.
+      - name: Prove the precache gate checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_precache_gate.py --selftest
+
+      - name: Test plugin_precache and force_unmodified run only while ss_loading
+        working-directory: KTPAMXX
+        run: python3 scripts/test_precache_gate.py
 
       # Selftest first: it reintroduces the unbounded-slot shape and the doc/code
       # drift and requires rejection, so a check that stopped matching the source
@@ -316,6 +342,12 @@ jobs:
           test -f "$DODX" || { echo "MISSING: $DODX"; exit 1; }
           file "$AMXX" "$DODX"
           ls -lh "$AMXX" "$DODX"
+
+      # The production builds of the in-tree plugins the fleet runs, with no test
+      # defines, so the `#else` branches no other job compiles are compiled here.
+      - name: Compile the shipped in-tree plugins with this build's amxxpc
+        working-directory: KTPAMXX
+        run: bash scripts/ci_compile_shipped_plugins.sh obj-linux/packages/base/addons/ktpamx/scripting
 
       - name: Upload artifacts
         if: always()

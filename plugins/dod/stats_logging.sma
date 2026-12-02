@@ -17,7 +17,7 @@
 #include <ktp_version_reporter>
 
 #define PLUGIN_NAME "Stats Logging"
-#define PLUGIN_VERSION "1.39.1"
+#define PLUGIN_VERSION "1.39.2"
 
 // KTP: extra per-match stat capture for HLStatsX (assists, cap breaks,
 // positions and frag context today; the per-hit damage ledger in a later
@@ -141,7 +141,9 @@ public dod_stats_flush(id) {
 #endif
   }
 
-  // KTP: Get current match ID for HLStatsX integration
+  // KTP: Get current match ID for HLStatsX integration. An older dodx leaves the
+  // buffer untouched when no id is set, so clear it first.
+  g_matchId[0] = EOS
   dodx_get_match_id(g_matchId, charsmax(g_matchId))
 
   // Log weaponstats for this player
@@ -220,7 +222,9 @@ public client_disconnected(id) {
   if ( is_user_bot(id) || !isDSMActive() )
     return PLUGIN_CONTINUE
 
-  // KTP: Get current match ID for HLStatsX integration
+  // KTP: Get current match ID for HLStatsX integration. An older dodx leaves the
+  // buffer untouched when no id is set, so clear it first.
+  g_matchId[0] = EOS
   dodx_get_match_id(g_matchId, charsmax(g_matchId))
 
   // KTP: Log weapon stats using shared function

@@ -7,6 +7,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - dodx: an invalid-map changelevel no longer tears down the map being played
+
+`DODX_OnChangelevel` cleared the CP list, the edict base and grenade tracking on every game-DLL
+`pfnChangeLevel`, even one naming a map the engine then rejects. Play continued, the PreThink
+recovery re-`Init`ed every slot (`ingame = false`), and DODX counted nothing for the rest of the
+map. It now tears down only when `pfnIsMapValid` accepts the target, the same test core latches
+`g_bMapChangeInProgress` on. An admin `changelevel` never reached this hook and is unchanged.
+
+### Fixed - dodx: two flags taken inside the score deferral each keep their own CP
+
+A capture's `ObjScore` arrives before its `SetObj`, so the score was marked pending and resolved
+about 0.25 s later from `g_lastCapturedCP`, the most recent flip. A second flag flipping inside
+that window took the first flag's cappers too, so `dod_score_event` (and KTPScoreTracker's CP
+name) reported the second flag for both. `Client_SetObj` now hands each pending score the CP that
+flipped right after it; the send-time read of the last flip stays as the fallback when no flip
+followed.
+
+### Fixed - dodx: the stats-pause flag is cleared on every map activate
+
+`g_bStatsPaused` was cleared only by KTPMatchHandler's `plugin_init`. `DODX_OnSV_ActivateServer`
+now clears it too, before `callNext`, so it runs ahead of any plugin's `plugin_init`; the
+plugin's own reset stays. A pause carried over from the last map no longer keeps every stat
+off when that plugin is missing or fails early.
+
+### Fixed - dodx and stats_logging 1.39.2: post-match lines no longer carry the finished match's id
+
+`dodx_get_match_id` returned 0 without touching the caller's buffer when no id was set, and
+`stats_logging` keeps the id in a global. After KTPMatchHandler cleared the id, every
+`weaponstats`, `weaponstats2`, `time` and `latency` line kept the finished match's
+`(matchid "...")` until the next match, across map changes. The native now writes an empty string
+in that case, and `stats_logging` 1.39.2 clears its buffer before each call, so either half alone
+fixes it. HLStatsX takes match context from its own server state for these lines, so stored stats
+were not misattributed; raw-log readers were. No new native and no `KSC_SCHEMA_CONTRACT` change, so
+the plugin and dodx can ship in either order.
+
+### Fixed - core: a pending `client_putinserver` is dropped with the client
+
+A client dropped between `spawn` and being fully spawned left its bit in `g_putinserver_mask`, so
+the slot's next occupant could get a `client_putinserver` for the old session if it became spawned
+without passing `SV_Spawn_f` (a fakeclient). `SV_DropClient_PostHook` now clears the slot's bit.
+
+### Documented - `inconsistent_file`'s `reason` is empty in extension mode
+
+The ReHLDS `SV_CheckConsistencyResponse` hook carries no reason: the engine builds its drop
+message only after asking whether the file is inconsistent. So `reason` is always empty and a
+plugin's edit to it is discarded. `amxmodx.inc` now says so; behaviour is unchanged.
+
+### Changed - build: a shallow clone is refused instead of stamping build number 1
+
+`support/generate_headers.py` took `git rev-list --count HEAD` as the fourth version field, and a
+`--depth=1` clone answers 1, so CI artifacts read `2.7.33.1`. It now refuses a shallow clone.
+`KTPAMXX_ALLOW_SHALLOW=1` builds anyway and stamps the build number `shallow`
+(`2.7.33.shallow`), with 0 in the numeric slots that cannot carry text. `ci.yml` checks out with
+`fetch-depth: 0`. Same fix KTP-ReHLDS made in its #62.
+
+`AMXX_VERSION_NUM` is frozen at 303. The upstream formula (`major*100 + minor*10 + release`)
+assumes single-digit fields and would have gone backwards to 280 at 2.8.0; plugins compare it only
+against upstream-era values.
+
+### Changed - build: `build_linux.sh` checks the `public/amtl` submodule up front
+
+A non-recursive clone used to fail deep in the compile on `amtl/am-string.h`. The script now stops
+first and prints `git submodule update --init`. Its missing-AMBuild hint pointed at
+`checkout-deps.sh`, which clones upstream AMX Mod X; it now prints a `pip install` of the AMBuild
+commit CI pins. The `stats_logging.amxx` staging block is gone: the script runs `--no-plugins`, so
+it could only ever print SKIPPED.
+
+### Added - CI: pinned dependencies, the shipped plugins compiled, two more source gates
+
+- `ci.yml` pins KTPHLSDK and AMBuild by SHA (`KTPHLSDK_SHA`, `AMBUILD_SHA`), so a push to either
+  can no longer change what CI builds. Move them deliberately.
+- `ci.yml` compiles `plugins/dod/stats_logging.sma` and `plugins/admin.sma` with the amxxpc this
+  build just produced and no test defines (`scripts/ci_compile_shipped_plugins.sh`), and fails on a
+  compile error, a missing `Done.` or an empty output. Nothing in CI compiled the production
+  branches before.
+- `scripts/test_precache_gate.py` holds the `ss_loading` precache gate in source: the
+  once-per-map work in `PF_precache_model_I_RH` must sit behind a top-level
+  `GetState() == ss_loading` test. Its `--selftest` reintroduces the pre-gate shape and its
+  near variants and requires each to fail.
+- `header-drift.yml` prefix-checks `IGameClient`, `IRehldsServerStatic` and `IRehldsServerData`
+  in `rehlds_interfaces.h` against KTP-ReHLDS (`scripts/check_vtable_prefix.py`, with a
+  `--selftest`). The engine's own checker reads only `rehlds_api.h`, and the precache gate calls
+  `IRehldsServerData::GetState()` by slot.
+
+### Documented - `amxx.cfg` runs once per process in extension mode
+
+Kept as decided: README now lists it under the extension-mode limitations.
+
 ### Fixed - core: plugin_precache no longer runs during changelevel teardown
 
 In extension mode, `PF_precache_model_I_RH` runs `plugin_precache` and registers every queued

@@ -38,8 +38,30 @@ def run_and_return(argv):
     text = output.decode('utf8')
   return text.strip()
 
+ALLOW_SHALLOW_ENV = 'KTPAMXX_ALLOW_SHALLOW'
+SHALLOW_TAG = 'shallow'
+
+def refuse_shallow():
+  # A shallow clone answers 1 to rev-list --count, which stamps a plausible-looking build number.
+  if run_and_return(['git', 'rev-parse', '--is-shallow-repository']) != 'true':
+    return False
+  allowed = os.environ.get(ALLOW_SHALLOW_ENV, '') not in ('', '0')
+  sys.stderr.write(
+    '\n[generate_headers] This is a SHALLOW clone, so `git rev-list --count HEAD` is truncated\n'
+    '[generate_headers] and the build number it gives is wrong. Fetch full history with\n'
+    '[generate_headers] `git fetch --unshallow` (or `fetch-depth: 0` on actions/checkout).\n'
+    '[generate_headers] To build anyway, set {0}=1: the build number is then stamped\n'
+    '[generate_headers] "{1}" so the binary cannot be mistaken for a real build.\n\n'.format(ALLOW_SHALLOW_ENV, SHALLOW_TAG))
+  if not allowed:
+    sys.exit(1)
+  sys.stderr.write('[generate_headers] {0} is set -- continuing with a "{1}" stamp.\n'.format(ALLOW_SHALLOW_ENV, SHALLOW_TAG))
+  return True
+
 def get_git_version():
-  revision_count = run_and_return(['git', 'rev-list', '--count', 'HEAD'])
+  if refuse_shallow():
+    revision_count = SHALLOW_TAG
+  else:
+    revision_count = run_and_return(['git', 'rev-list', '--count', 'HEAD'])
   revision_hash = run_and_return(['git', 'log', '--pretty=format:%h:%H', '-n', '1'])
   shorthash, longhash = revision_hash.split(':')
 
@@ -55,6 +77,8 @@ def output_version_headers():
   if m == None:
     raise Exception('Could not detremine product version')
   major, minor, release, tag = m.groups()
+  # Numeric slots (the Windows version resource, the Pawn _NUM define) cannot carry the tag.
+  count_num = count if count.isdigit() else '0'
   product = "{0}.{1}.{2}.{3}".format(major, minor, release, count)
   fullstring = product
   if tag != "":
@@ -75,12 +99,14 @@ def output_version_headers():
 #define AMXX_BUILD_UNIQUEID   AMXX_BUILD_LOCAL_REV \":\" AMXX_BUILD_CSET
 
 #define AMXX_VERSION_STRING   \"{5}\"
-#define AMXX_VERSION_FILE     {2},{3},{4},{6}
+#define AMXX_VERSION_FILE     {2},{3},{4},{7}
 
 #endif // _AMXMODX_AUTO_VERSION_INFORMATION_H_
-    """.format(tag, shorthash, major, minor, release, fullstring, count))
+    """.format(tag, shorthash, major, minor, release, fullstring, count, count_num))
 
-  version_num = int(major) * 100 + int(minor) * 10 + int(release)
+  # Frozen: the upstream formula assumes single-digit fields, so 2.7.33 gives 303 and
+  # 2.8.0 would give 280. Plugins only gate on it against upstream-era values (175, 183).
+  version_num = 303
   with open(os.path.join(OutputFolder, 'amxmodx_version.inc'), 'w') as fp:
     fp.write("""
 #if defined _amxmodx_version_included
@@ -95,7 +121,7 @@ def output_version_headers():
 #define AMXX_VERSION_MINOR          \"{minor}\"
 #define AMXX_VERSION_MINOR_NUM      {minor}
 #define AMXX_VERSION_RELEASE        \"{release}\"
-#define AMXX_VERSION_LOCAL_REV_NUM  {count}
+#define AMXX_VERSION_LOCAL_REV_NUM  {count_num}
 #define AMXX_VERSION_LOCAL_REV      \"{count}\"
 #define AMXX_VERSION                {major}.{minor}{release}
 #define AMXX_VERSION_NUM            {version_num}
@@ -108,6 +134,7 @@ stock const AMXX_VERSION_STR[] = "{fullstring}";
       minor = minor,
       release = release,
       count = count,
+      count_num = count_num,
       version_num = version_num,
       fullstring = fullstring
     ))
