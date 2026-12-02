@@ -1,6 +1,6 @@
 # KTP AMX
 
-**Version 2.7.33** | Modified AMX Mod X with ReHLDS extension mode, real-time client cvar detection, and async game-thread-safe logging
+Modified AMX Mod X with ReHLDS extension mode, real-time client cvar detection, and async game-thread-safe logging
 
 A major fork of [AMX Mod X](https://github.com/alliedmodders/amxmodx) featuring standalone ReHLDS extension support (no Metamod required) and the `client_cvar_changed` forward for instant detection of client-side console variable changes. Designed for competitive Day of Defeat servers requiring strict anti-cheat enforcement.
 
@@ -56,11 +56,11 @@ Extension mode exposes additional APIs for third-party modules:
 | `MF_GetEngineFuncs()` | Engine function table access |
 | `MF_GetGlobalVars()` | Global variables access |
 | `MF_IsExtensionMode()` | Check if running without Metamod |
-| `MF_GetRehldsApi()` | ReHLDS API interface pointer — *reserved; no consumer yet* |
+| `MF_GetRehldsApi()` | ReHLDS API interface pointer (DODX uses it for its engine-version gate and the KTP rewind interfaces) |
 
-Also exported and reserved: `MF_GetRehldsFuncs()`, `MF_GetRehldsServerData()`,
-`MF_Reg`/`UnregModuleFrameFunc()`. In-tree modules use the narrower
-`MF_GetRehldsHookchains()` / `MF_GetRehldsMessageManager()` instead.
+Also exported: `MF_GetRehldsFuncs()` and `MF_GetRehldsServerData()`, which have no
+in-tree consumer, and `MF_Reg`/`UnregModuleFrameFunc()` (above). In-tree modules
+otherwise use the narrower `MF_GetRehldsHookchains()` / `MF_GetRehldsMessageManager()`.
 
 ### DODX Module (KTP Additions)
 
@@ -102,7 +102,7 @@ See `plugins/include/dodx.inc` for full API documentation — the KTP natives ca
 
 ### Extension Mode (Recommended)
 
-1. Install [KTP-ReHLDS](https://github.com/afraznein/KTPReHLDS)
+1. Install [KTP-ReHLDS](https://github.com/afraznein/KTP-ReHLDS)
 2. Copy KTP AMX files to your server:
    ```
    addons/ktpamx/
@@ -181,15 +181,17 @@ cd obj-linux && python3 $(which ambuild)
 
 ## ReHLDS Hooks (Extension Mode)
 
-KTP AMX registers these hooks when running as a ReHLDS extension:
+The core (`amxmodx/meta_api.cpp`) registers these hooks when running as a ReHLDS extension:
 
-**Connection & Lifecycle:** `ClientConnected`, `SV_ConnectClient`, `SV_DropClient`, `Steam_NotifyClientConnect`
+**Connection & Lifecycle:** `ClientConnected`, `SV_DropClient`, `Steam_NotifyClientConnect`
 
 **Server Events:** `SV_ActivateServer`, `SV_InactivateClients`, `SV_Frame`
 
-**Client Processing:** `SV_ClientCommand`, `SV_Spawn_f`, `SV_WriteFullClientUpdate`, `SV_ClientUserInfoChanged`
+**Client Processing:** `SV_ClientCommand`, `SV_Spawn_f`, `SV_ClientUserInfoChanged`, `SV_CheckConsistencyResponse`
 
-**Engine Functions:** `Cvar_DirectSet`, `ED_Alloc`, `ED_Free`, `SV_StartSound`, `PF_RegUserMsg_I`, `PF_changelevel_I`, `PF_precache_model_I`, `PF_setmodel_I`, `PF_TraceLine`, `PF_SetClientKeyValue`, `AlertMessage`, `SV_PlayerRunPreThink`
+**Engine Functions:** `Cvar_DirectSet`, `PF_RegUserMsg_I`, `PF_changelevel_I`, `PF_precache_model_I`, `AlertMessage`
+
+DODX (`modules/dod/dodx/moduleconfig.cpp`) registers its own: `SV_PlayerRunPreThink`, `PF_TraceLine`, `SV_StartSound`, `ED_Free`.
 
 ---
 
@@ -222,10 +224,19 @@ AMXX log lines (`log_amx`, error logs) are written by a dedicated writer thread 
 
 ## Version Information
 
-- **Current Version**: 2.7.33 (unreleased) — the next cut. **The fleet runs 2.7.32** (dodx `2.7.32.5683`, activated 2026-08-26) and the core binary is still 2.7.27
+<!-- version-check: no-version-literal -->
+
+The version lives in `product.version` and each release is in [CHANGELOG.md](CHANGELOG.md).
+What the fleet runs is tracked outside this repo; identify a deployed build by its md5
+(`CLAUDE.md` § Identifying deployed artifacts), never by a version string.
+
 - **Based on**: AMX Mod X 1.10.0 (upstream)
 - **Platform**: GCC 7.3+ / Visual Studio 2019+
-- **Compatible with**: KTP-ReHLDS 3.22.0.904+, KTP-ReAPI 5.29.0.362-ktp+. Extension-mode teardown (`KTP_ExtensionShutdown`) needs ReHLDS .928+, and the 2.7.24 `client_infochanged` ordering fix only becomes reachable on .929+ — below those, those fixes are inert. 2.7.25 adds no new engine-version floor, and neither do 2.7.26 through 2.7.31.
+- **Engine**: KTP-ReHLDS whose `REHLDS_API_VERSION_MINOR` is at least the one in
+  `public/resdk/engine/rehlds_api.h`. Core and DODX refuse an older engine and say so on the
+  console (`FATAL: ReHLDS API rejected` / `ReHLDS API ... too old`), so stage engine, core,
+  KTP-ReAPI and DODX together. The older floors (extension-mode teardown needs ReHLDS .928+,
+  the 2.7.24 `client_infochanged` ordering fix .929+) sit below that gate.
 
 **2.7.25 behavior notes for plugin authors** — three extension-mode parity gaps closed, all of which
 change what working code sees:
@@ -235,7 +246,7 @@ change what working code sees:
 - `dod_get_map_info` (DODX) now returns real values instead of always 0, and `get_weaponid` performs
   the British/para weapon remaps. Affects any plugin branching on allies-country or paras, and the
   weapon id reported by `dod_grenade_explosion` on those maps.
-- `cmdaccess.ini` is actually parsed (2.7.25, AX-09/22) — rules in it were silently discarded before.
+- `cmdaccess.ini` is actually parsed (2.7.25) — rules in it were silently discarded before.
 
 See [CHANGELOG.md](CHANGELOG.md) for full version history.
 
@@ -244,8 +255,8 @@ See [CHANGELOG.md](CHANGELOG.md) for full version history.
 ## Related Projects
 
 **KTP Stack:**
-- [KTP-ReHLDS](https://github.com/afraznein/KTPReHLDS) - Game engine with `pfnClientCvarChanged`
-- [KTP-ReAPI](https://github.com/afraznein/KTPReAPI) - Engine bridge module
+- [KTP-ReHLDS](https://github.com/afraznein/KTP-ReHLDS) - Game engine with `pfnClientCvarChanged`
+- [KTP-ReAPI](https://github.com/afraznein/KTP-ReAPI) - Engine bridge module
 - [KTPAmxxCurl](https://github.com/afraznein/KTPAmxxCurl) - Async HTTP module
 - [KTPMatchHandler](https://github.com/afraznein/KTPMatchHandler) - Match management
 

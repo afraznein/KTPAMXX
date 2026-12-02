@@ -1,6 +1,6 @@
 # KTPAMXX - Claude Code Context
 
-> **IPs here are placeholders** — this repo is public. Real addresses resolve in
+> **This repo is public: no real IPs or credentials here.** Real addresses resolve in
 > the private root context (`KTP Git Projects/CLAUDE.md` § IP Addresses),
 > which is deliberately not in any git repository.
 
@@ -237,20 +237,10 @@ Synthetic dispatchers for AC/integration tests — fire a forward directly (no f
 
 Deploy compiled binaries to production servers using Python/Paramiko.
 
-**Server Credentials:** the dodserver SSH password was **rotated 2026-05-31** — the
-prior `ktp` is dead. Do NOT hardcode it in scripts (this repo is PUBLIC). See the
-main `N:\Nein_\KTP Git Projects\CLAUDE.md` § Server Credentials for the current value.
-
-| Server | Host | User | Password |
-|--------|------|------|----------|
-| Atlanta | <ATL_BM_GAME_IP> | dodserver | (rotated — see main CLAUDE.md) |
-| Dallas | <DAL_GAME_IP> | dodserver | (rotated — see main CLAUDE.md) |
-| Denver | <DEN_GAME_IP> | dodserver | (rotated — see main CLAUDE.md) |
-| New York | <NYC_GAME_IP> | dodserver | (rotated — see main CLAUDE.md) |
-| Chicago | <CHI_GAME_IP> | dodserver | (rotated — see main CLAUDE.md) |
-
-All five hosts are deploy targets. Atlanta/Dallas/Denver/New York run 5 instances
-each (27015-27019); Chicago runs 4 (27015-27018). 24 instances total.
+**Server Credentials:** never in this repo (it is PUBLIC), and never hardcode one in a
+script; the old dodserver password was rotated and is dead. Current credentials and hosts
+are in the main `N:\Nein_\KTP Git Projects\CLAUDE.md` § Server Credentials, and the fleet's
+instance layout and live builds in its `fleet-versions` skill.
 
 **Remote Paths:**
 - `~/dod-{port}/serverfiles/dod/addons/ktpamx/dlls/ktpamx_i386.so`
