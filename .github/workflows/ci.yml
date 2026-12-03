@@ -193,6 +193,40 @@ jobs:
             -Imodules/dod/dodx -o /tmp/test_move_accum scripts/test_move_accum.cpp
           /tmp/test_move_accum
 
+      # CTaskMngr's deferred clear, compiled from the real CTask.cpp. Two negative
+      # controls: the deliberate failure, and the pre-fix startFrame() that destroyed
+      # the vector, which must fail on the bug itself.
+      - name: Prove the task deferred-clear test discriminates
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DNEGATIVE_CONTROL \
+            -Ipublic/amtl -o /tmp/test_task_deferred_clear_neg scripts/test_task_deferred_clear.cpp
+          if /tmp/test_task_deferred_clear_neg; then
+            echo 'FAIL: the negative control PASSED, so this gate asserts nothing'
+            exit 1
+          fi
+          mkdir -p /tmp/ctask_prefix
+          cp amxmodx/CTask.cpp amxmodx/CTask.h amxmodx/amxmodx.h /tmp/ctask_prefix/
+          sed -i 's/^\t\tm_bDeferredClear = false;$/\t{ m_bDeferredClear = false; m_Tasks.clear(); }/' \
+            /tmp/ctask_prefix/CTask.cpp
+          test "$(grep -c 'm_Tasks.clear(); }' /tmp/ctask_prefix/CTask.cpp)" = 1
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DCTASK_SRC='"/tmp/ctask_prefix/CTask.cpp"' \
+            -Ipublic/amtl -o /tmp/test_task_deferred_clear_prefix scripts/test_task_deferred_clear.cpp
+          if /tmp/test_task_deferred_clear_prefix; then
+            echo 'FAIL: the pre-fix startFrame() PASSED, so this gate does not catch the bug'
+            exit 1
+          fi
+          echo 'both negative controls failed as required'
+
+      - name: Test the task deferred clear keeps the next map's tasks
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 \
+            -Ipublic/amtl -o /tmp/test_task_deferred_clear scripts/test_task_deferred_clear.cpp
+          /tmp/test_task_deferred_clear
+
       # The schema-26 rewind stash and hitgroup clamp, same two-pass convention.
       - name: Prove the shot-rewind stash test discriminates
         working-directory: KTPAMXX
