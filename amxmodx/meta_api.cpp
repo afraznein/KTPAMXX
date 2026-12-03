@@ -3178,6 +3178,38 @@ static void SV_ActivateServer_RH(IRehldsHook_SV_ActivateServer *chain, int runPh
 	}
 }
 
+// Plugin-owned per-map state. Cleared at deactivation, not activation, because the
+// next map's plugin_precache runs in between and anything it creates must reach plugin_init.
+static void KTPAMX_ClearPluginMapState()
+{
+	g_tasksMngr.clear();
+	g_frameActionMngr.clear();
+	ClearMenus();
+
+	// ReAPI drops its plugin hookchains here; plugins re-register in precache/init.
+	modules_callPluginsUnloading();
+
+	// Plugins recreate these each map; without clearing, old handles leak.
+	ArrayHandles.clear();
+	TrieHandles.clear();
+	TrieIterHandles.clear();
+	TrieSnapshotHandles.clear();
+	DataPackHandles.clear();
+	TextParsersHandles.clear();
+	GameConfigHandle.clear();
+
+	for (unsigned int i = 0; i < g_hudsync.length(); i++)
+		delete [] g_hudsync[i];
+	g_hudsync.clear();
+
+	for (size_t iter = DynamicAdmins.length(); iter--; )
+		delete DynamicAdmins[iter];
+	DynamicAdmins.clear();
+
+	g_CvarManager.OnPluginUnloaded();
+	g_xvars.clear();
+}
+
 // KTP: Hook for SV_InactivateClients - runs deactivation at start of map change
 // This mimics what Metamod does in C_ServerDeactivate, which is called by SV_ServerShutdown
 // We hook here because in extension mode, the engine calls game DLL's ServerDeactivate, not ours
@@ -3194,7 +3226,8 @@ static void SV_InactivateClients_RH(IRehldsHook_SV_InactivateClients *chain)
 	g_bMapChangeInProgress = true;
 
 	// Only run deactivation if we're initialized and activated
-	if (g_bRehldsExtensionInit && g_activated)
+	const bool deactivated = g_bRehldsExtensionInit && g_activated;
+	if (deactivated)
 	{
 		// KTP: Fire client disconnect forwards so plugins can clean up per-player state.
 		// Game state (edicts, player data) is still valid here — chain->callNext() hasn't
@@ -3258,6 +3291,10 @@ static void SV_InactivateClients_RH(IRehldsHook_SV_InactivateClients *chain)
 
 	// Continue with client inactivation
 	chain->callNext();
+
+	// After callNext so plugin hooks on the fakeclient drops in there still see live state.
+	if (deactivated)
+		KTPAMX_ClearPluginMapState();
 }
 
 // KTP: Hook for AlertMessage - handles register_logevent in extension mode
@@ -3325,14 +3362,8 @@ static void KTPAMX_ReloadPlugins()
 	// tells admins to do. Unforced, so an unchanged file is a cheap no-op.
 	FlagMan.LoadFile();
 
-	// Clear tasks so they don't fire with stale data
-	g_tasksMngr.clear();
-
-	// Clear frame actions from previous map
-	g_frameActionMngr.clear();
-
-	// Clear menus from previous map (prevents stale menu handler references)
-	ClearMenus();
+	// Plugin-owned state was already cleared in SV_InactivateClients_RH, before
+	// plugin_precache; clearing it here would destroy what precache just created.
 
 	// Re-initialize task manager timers for new map
 	g_game_timeleft = g_bmod_dod ? 1.0f : 0.0f;
@@ -3346,41 +3377,8 @@ static void KTPAMX_ReloadPlugins()
 		pPlayer->Init(pEdict, i);
 	}
 
-	// KTP: Notify modules to clean up plugin-specific state before re-init.
-	// This allows ReAPI to clear hookchain vectors (100% plugin-owned) so hooks
-	// don't accumulate on each map change. Module-owned state (registered during
-	// AMXX_Attach) is preserved because modules handle their own cleanup.
-	modules_callPluginsUnloading();
-
-	// KTP: Clear data handles to prevent unbounded memory growth.
-	// Plugins recreate these in plugin_init each map change. Without clearing,
-	// old handles leak indefinitely (ArrayCreate, TrieCreate, etc. accumulate).
-	ArrayHandles.clear();
-	TrieHandles.clear();
-	TrieIterHandles.clear();
-	TrieSnapshotHandles.clear();
-	DataPackHandles.clear();
-	TextParsersHandles.clear();
-	GameConfigHandle.clear();
-
-	// KTP: Clear HUD sync objects (leak cell[] arrays each map change)
-	for (unsigned int i = 0; i < g_hudsync.length(); i++)
-		delete [] g_hudsync[i];
-	g_hudsync.clear();
-
-	// KTP: Flush dynamic admins (leak CAdminData objects each map change)
-	for (size_t iter = DynamicAdmins.length(); iter--; )
-		delete DynamicAdmins[iter];
-	DynamicAdmins.clear();
-
-	// KTP: Clear cvar hooks/binds from previous map's plugins
-	g_CvarManager.OnPluginUnloaded();
-
-	// KTP: Clear plugin-owned state that doesn't have dedup protection.
-	// These mirror what C_ServerDeactivate_Post does in Metamod mode.
-	// Items with dedup (events, log events, commands, menus, forwards) are safe
-	// to skip — they return existing handles on re-registration.
-	g_xvars.clear();
+	// Items with dedup (events, log events, commands, menus, forwards) are never
+	// cleared in extension mode: they return existing handles on re-registration.
 	// Reload, don't just clear: Metamod pairs the C_ServerDeactivate_Post clear
 	// with a C_Spawn loadVault every map. Clearing alone made get_vaultdata read
 	// empty after the first map change while vault.ini still held the value.

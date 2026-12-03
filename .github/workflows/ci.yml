@@ -101,6 +101,16 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_precache_gate.py
 
+      # Selftest first. Tier-2 does not run plugin_precache on a second map, so this is
+      # what holds the per-map clears ahead of the next precache.
+      - name: Prove the map-state clear order checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_map_state_clear_order.py --selftest
+
+      - name: Test plugin-owned map state is cleared before the next plugin_precache
+        working-directory: KTPAMXX
+        run: python3 scripts/test_map_state_clear_order.py
+
       # Selftest first: it reintroduces the unbounded-slot shape and the doc/code
       # drift and requires rejection, so a check that stopped matching the source
       # fails here instead of passing forever on text it no longer understands.
