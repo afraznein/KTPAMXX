@@ -325,14 +325,11 @@ void CTaskMngr::startFrame()
 	}
 	--m_bInStartFrame;
 
-	// Only the outermost frame may destroy the vector — an inner one still has outer
-	// frames iterating it. Same shape as CForward's m_ToDelete and the message-hook
-	// m_InExecution guards; the flag survives to the outer frame, which breaks above.
+	// Only the outermost frame may drop the flag; outer frames rely on it to break above.
+	// The vector is kept: a map change inside the callback has already run the next map's
+	// plugin_precache/plugin_init, whose tasks sit in the slots clear() freed.
 	if (m_bInStartFrame == 0 && m_bDeferredClear)
-	{
 		m_bDeferredClear = false;
-		m_Tasks.clear();
-	}
 }
 
 void CTaskMngr::clear()
@@ -342,8 +339,8 @@ void CTaskMngr::clear()
 		// A task callback triggered a map change (e.g. server_exec + changelevel).
 		// We can't destroy the vector because executeIfRequired() is still on the
 		// call stack with a reference to one of these CTask objects.
-		// Instead, individually clear each task (frees params, marks free) and
-		// defer the vector destruction until startFrame() finishes.
+		// Instead, individually clear each task (frees params, marks free); the
+		// slots are reused by whatever the next map registers.
 		for (auto &task : m_Tasks)
 		{
 			if (!task->isFree())

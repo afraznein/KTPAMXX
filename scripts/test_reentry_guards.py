@@ -65,10 +65,10 @@ def check_task_depth_is_a_counter(header: str) -> None:
 
 
 def check_task_deferred_clear_is_depth_gated(source: str) -> None:
-    """Only the outermost startFrame() may destroy the task vector."""
+    """Only the outermost startFrame() may end a deferred clear."""
     body = function_body(source, "void CTaskMngr::startFrame()")
 
-    assert "m_Tasks.clear();" in body, "deferred clear not found in startFrame -- dead probe"
+    assert "m_bDeferredClear = false;" in body, "deferred-clear reset not found in startFrame -- dead probe"
     assert "--m_bInStartFrame;" in body, "depth decrement not found -- dead probe"
 
     guard = re.search(
@@ -78,8 +78,8 @@ def check_task_deferred_clear_is_depth_gated(source: str) -> None:
     )
     assert guard, (
         "the deferred clear in startFrame() is not gated on m_bInStartFrame reaching 0. "
-        "m_bInStartFrame is a depth counter, so an inner frame would destroy m_Tasks "
-        "while outer frames are still iterating it."
+        "m_bInStartFrame is a depth counter, so an inner frame would end the deferral "
+        "while outer frames are still iterating."
     )
 
     # The decrement must come first, or the outermost frame tests its own depth as 1
@@ -87,6 +87,19 @@ def check_task_deferred_clear_is_depth_gated(source: str) -> None:
     assert body.index("--m_bInStartFrame;") < guard.start(), (
         "the depth decrement must precede the deferred-clear guard, or the outermost "
         "frame never satisfies it and the clear is dropped entirely."
+    )
+
+
+def check_task_deferred_clear_keeps_new_tasks(source: str) -> None:
+    """A map change inside a task callback registers the next map's tasks before
+    startFrame() unwinds, into the slots clear() freed. Destroying the vector there
+    drops them and leaves m_ActiveCount counting tasks that no longer exist."""
+    body = function_body(source, "void CTaskMngr::startFrame()")
+    assert "m_bInStartFrame" in body, "startFrame body not recognised -- dead probe"
+    assert not re.search(r"m_Tasks\s*\.\s*(?:clear|remove|pop)\w*\s*\(", body), (
+        "startFrame() destroys task storage after a deferred clear. A callback that "
+        "changed map has already run the next map's plugin_precache/plugin_init, so "
+        "this destroys their tasks."
     )
 
 
@@ -126,6 +139,10 @@ def test_task_deferred_clear_is_depth_gated() -> None:
     check_task_deferred_clear_is_depth_gated(CTASK)
 
 
+def test_task_deferred_clear_keeps_new_tasks() -> None:
+    check_task_deferred_clear_keeps_new_tasks(CTASK)
+
+
 def test_task_loop_breaks_on_deferral() -> None:
     check_task_loop_breaks_on_deferral(CTASK)
 
@@ -160,8 +177,14 @@ def selftest() -> int:
             check_task_deferred_clear_is_depth_gated,
             CTASK.replace(
                 "\t--m_bInStartFrame;\n", "\t/* moved */\n", 1
-            ).replace("\t}\n}\n\nvoid CTaskMngr::clear()",
-                      "\t}\n\t--m_bInStartFrame;\n}\n\nvoid CTaskMngr::clear()", 1),
+            ).replace("\t\tm_bDeferredClear = false;\n}\n\nvoid CTaskMngr::clear()",
+                      "\t\tm_bDeferredClear = false;\n\t--m_bInStartFrame;\n}\n\nvoid CTaskMngr::clear()", 1),
+        ),
+        (
+            "CTask deferred clear destroys the vector (drops the next map's tasks)",
+            check_task_deferred_clear_keeps_new_tasks,
+            CTASK.replace("\t\tm_bDeferredClear = false;\n",
+                          "\t{\n\t\tm_bDeferredClear = false;\n\t\tm_Tasks.clear();\n\t}\n", 1),
         ),
         (
             "CTask depth reverted to a bool (the 2.7.25 defect)",
