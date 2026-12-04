@@ -760,6 +760,7 @@ void ServerDeactivate()
 	// it dereferences the cached pointer before it can revalidate anything.
 	g_pCPMasterEdict = nullptr;
 	DODX_ClearAmmoRegistry();
+	g_grenades.clear();
 	DODX_ClearGrenadeEntityTracker();
 
 	RETURN_META(MRES_IGNORED);
@@ -2675,6 +2676,9 @@ static void DODX_OnSV_ActivateServer(IVoidHookChain<int> *chain, int runPhysics)
 	// Ammo indices are assigned by this map's precache order, so last map's are wrong.
 	DODX_ClearAmmoRegistry();
 	DODX_NoteGrenadeSlotMap();
+	// A console changelevel, map or restart never reaches DODX_OnChangelevel, and a
+	// surviving entry stamped on the old map's clock outranks every new one on its edict.
+	g_grenades.clear();
 	DODX_ClearGrenadeEntityTracker();
 	DODX_ResolveRewindApi();
 
