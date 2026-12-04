@@ -111,6 +111,16 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_map_state_clear_order.py
 
+      # Selftest first. A console changelevel skips DODX_OnChangelevel, so the activate
+      # hook is the only reset every map change reaches.
+      - name: Prove the dodx map-reset parity checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_dodx_map_reset_parity.py --selftest
+
+      - name: Test dodx repeats every changelevel reset on activate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_dodx_map_reset_parity.py
+
       # Selftest first: it reintroduces the unbounded-slot shape and the doc/code
       # drift and requires rejection, so a check that stopped matching the source
       # fails here instead of passing forever on text it no longer understands.

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - dodx: the grenade attribution pool is cleared on every map activate
+
+`g_grenades` was cleared only in `DODX_OnChangelevel`, which hangs on `PF_changelevel_I` and so
+runs only for the game DLL's own `pfnChangeLevel`. A console `changelevel` (an admin changemap, an
+rcon changelevel), a `map` or a `restart` skipped it. An entry from a grenade that exploded in the
+last two seconds of the old map then survived with its old-map expiry, about 25 minutes into the
+new map's clock, and `Grenades::find` prefers the latest expiry, so it outranked every fresh entry
+on the same edict: damage and kills from that edict were booked to the stale entry's player and
+weapon. `DODX_OnSV_ActivateServer` now clears the pool beside the grenade entity tracker, which
+covers every map-change path; Metamod's `ServerDeactivate` clears it too. The rest of what
+`DODX_OnChangelevel` resets was already repeated or re-armed on activate.
+`scripts/test_dodx_map_reset_parity.py` holds that: every reset in `DODX_OnChangelevel` must be
+made by the activate hook or a static helper it calls, with a `--selftest` of nine mutations.
+
 ### Fixed - dodx: an invalid-map changelevel no longer tears down the map being played
 
 `DODX_OnChangelevel` cleared the CP list, the edict base and grenade tracking on every game-DLL
