@@ -260,6 +260,7 @@ jobs:
             exit 1
           fi
           mkdir -p /tmp/cframe_prefix
+          cp amxmodx/amxmodx.h /tmp/cframe_prefix/
           sed 's/^\t\twhile (callbacksToRun--.*)$/\t\twhile (callbacksToRun--)/' \
             amxmodx/CFrameAction.h > /tmp/cframe_prefix/CFrameAction.h
           test "$(grep -c '^.*while (callbacksToRun--)$' /tmp/cframe_prefix/CFrameAction.h)" = 1
