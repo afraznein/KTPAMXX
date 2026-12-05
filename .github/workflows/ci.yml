@@ -111,6 +111,14 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_map_state_clear_order.py
 
+      - name: Prove the AMBuild pin report checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_check_ambuild_pin.py --selftest
+
+      - name: Test the AMBuild pin report build_linux.sh prints
+        working-directory: KTPAMXX
+        run: python3 scripts/test_check_ambuild_pin.py
+
       # Selftest first. A console changelevel skips DODX_OnChangelevel, so the activate
       # hook is the only reset every map change reaches.
       - name: Prove the dodx map-reset parity checks discriminate

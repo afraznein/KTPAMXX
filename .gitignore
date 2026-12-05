@@ -118,6 +118,7 @@ scripts/*.py
 !scripts/test_precache_gate.py
 !scripts/test_map_state_clear_order.py
 !scripts/test_dodx_map_reset_parity.py
+!scripts/test_check_ambuild_pin.py
 !scripts/check_vtable_prefix.py
 
 # Build output directories
