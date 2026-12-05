@@ -177,6 +177,16 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_amxxpc_image_zeroinit.py
 
+      # Selftest first. No Pawn runtime here, so this is what keeps the shared Discord
+      # senders verifying the relay's certificate and freeing a handle that never started.
+      - name: Prove the ktp_discord.inc curl checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_ktp_discord_tls.py --selftest
+
+      - name: Test ktp_discord.inc verifies TLS and frees refused handles
+        working-directory: KTPAMXX
+        run: python3 scripts/test_ktp_discord_tls.py
+
       - name: Install 32-bit toolchain + compiler
         run: |
           sudo dpkg --add-architecture i386
