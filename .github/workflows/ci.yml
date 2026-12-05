@@ -247,6 +247,38 @@ jobs:
             -Ipublic/amtl -o /tmp/test_task_deferred_clear scripts/test_task_deferred_clear.cpp
           /tmp/test_task_deferred_clear
 
+      # CFrameActionMngr when a RequestFrame callback changes map, compiled from the real
+      # CFrameAction.h. Two negative controls: the deliberate failure, and the pre-fix loop.
+      - name: Prove the frame-action clear test discriminates
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DNEGATIVE_CONTROL \
+            -Ipublic/amtl -o /tmp/test_frame_action_clear_neg scripts/test_frame_action_clear.cpp
+          if /tmp/test_frame_action_clear_neg; then
+            echo 'FAIL: the negative control PASSED, so this gate asserts nothing'
+            exit 1
+          fi
+          mkdir -p /tmp/cframe_prefix
+          sed 's/^\t\twhile (callbacksToRun--.*)$/\t\twhile (callbacksToRun--)/' \
+            amxmodx/CFrameAction.h > /tmp/cframe_prefix/CFrameAction.h
+          test "$(grep -c '^.*while (callbacksToRun--)$' /tmp/cframe_prefix/CFrameAction.h)" = 1
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DCFRAMEACTION_SRC='"/tmp/cframe_prefix/CFrameAction.h"' \
+            -Ipublic/amtl -o /tmp/test_frame_action_clear_prefix scripts/test_frame_action_clear.cpp
+          if /tmp/test_frame_action_clear_prefix; then
+            echo 'FAIL: the pre-fix loop PASSED, so this gate does not catch the bug'
+            exit 1
+          fi
+          echo 'both negative controls failed as required'
+
+      - name: Test a map change inside a RequestFrame callback
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 \
+            -Ipublic/amtl -o /tmp/test_frame_action_clear scripts/test_frame_action_clear.cpp
+          /tmp/test_frame_action_clear
+
       # The schema-26 rewind stash and hitgroup clamp, same two-pass convention.
       - name: Prove the shot-rewind stash test discriminates
         working-directory: KTPAMXX
