@@ -4,7 +4,9 @@
 Three managers defer destructive work while a callback is on the stack — the
 task vector, a single-plugin forward, and the message-hook table — and each
 must let only the OUTERMOST frame carry that work out. Doing it on an inner
-frame frees memory the outer frame is still walking.
+frame frees memory the outer frame is still walking. The RequestFrame queue
+defers nothing, so its loop must instead notice a clear() made from inside a
+callback and stop walking.
 
 This class has now bitten twice. 2.7.20 fixed a CTask active-count
 double-decrement by giving one frame sole ownership of a transition; 2.7.25
@@ -30,6 +32,7 @@ CTASK = (ROOT / "amxmodx" / "CTask.cpp").read_text(encoding="utf-8")
 CTASK_H = (ROOT / "amxmodx" / "CTask.h").read_text(encoding="utf-8")
 CFORWARD = (ROOT / "amxmodx" / "CForward.cpp").read_text(encoding="utf-8")
 MESSAGES = (ROOT / "amxmodx" / "messages.h").read_text(encoding="utf-8")
+CFRAME = (ROOT / "amxmodx" / "CFrameAction.h").read_text(encoding="utf-8")
 
 
 def function_body(source: str, signature: str) -> str:
@@ -131,6 +134,32 @@ def check_message_hook_cleanup_is_depth_gated(source: str) -> None:
     )
 
 
+def check_frame_loop_stops_on_clear(source: str) -> None:
+    """A RequestFrame callback that changes map clears the queue under the loop."""
+    body = function_body(source, "void ExecuteFrameCallbacks()")
+    loop = re.search(r"while\s*\((.*)\)\s*$", body, re.M)
+    assert loop and "callbacksToRun--" in loop.group(1), "ExecuteFrameCallbacks loop not found -- dead probe"
+    condition = loop.group(1)
+    assert re.search(r"\bgeneration\s*==\s*m_generation\b|\bm_generation\s*==\s*generation\b", condition), (
+        "the ExecuteFrameCallbacks loop does not stop after a clear() made inside a callback. "
+        "It would run the next map's actions in this frame, then front() an empty deque."
+    )
+    assert re.search(r"!\s*m_requestedFrames\s*\.\s*empty\s*\(\s*\)", condition), (
+        "the ExecuteFrameCallbacks loop does not test for an empty queue; front() and "
+        "popFront() only assert, and release builds compile that out."
+    )
+    captured = re.search(r"\bgeneration\s*=\s*m_generation\s*;", body)
+    assert captured and captured.start() < loop.start(), (
+        "the generation must be captured before the loop, or the comparison is always true."
+    )
+
+    clear = function_body(source, "void clear()")
+    assert re.search(r"(?:\+\+\s*m_generation|m_generation\s*\+\+)\s*;", clear), (
+        "clear() no longer bumps m_generation, so a loop already walking the queue "
+        "cannot see that its entries were destroyed."
+    )
+
+
 def test_task_depth_is_a_counter() -> None:
     check_task_depth_is_a_counter(CTASK_H)
 
@@ -153,6 +182,10 @@ def test_forward_deferred_delete_is_depth_gated() -> None:
 
 def test_message_hook_cleanup_is_depth_gated() -> None:
     check_message_hook_cleanup_is_depth_gated(MESSAGES)
+
+
+def test_frame_loop_stops_on_clear() -> None:
+    check_frame_loop_stops_on_clear(CFRAME)
 
 
 def selftest() -> int:
@@ -207,6 +240,26 @@ def selftest() -> int:
             check_message_hook_cleanup_is_depth_gated,
             MESSAGES.replace("if (m_InExecution.size() == 0 && m_Cleanup)",
                              "if (m_Cleanup)", 1),
+        ),
+        (
+            "RequestFrame loop walks on after a clear (the pre-fix shape)",
+            check_frame_loop_stops_on_clear,
+            re.sub(r"while \(callbacksToRun--.*\)$", "while (callbacksToRun--)", CFRAME, count=1, flags=re.M),
+        ),
+        (
+            "RequestFrame loop tests only for an empty queue",
+            check_frame_loop_stops_on_clear,
+            CFRAME.replace("generation == m_generation && ", "", 1),
+        ),
+        (
+            "RequestFrame loop tests only the generation",
+            check_frame_loop_stops_on_clear,
+            CFRAME.replace(" && !m_requestedFrames.empty()", "", 1),
+        ),
+        (
+            "RequestFrame clear() no longer bumps the generation",
+            check_frame_loop_stops_on_clear,
+            CFRAME.replace("m_generation++;", "", 1),
         ),
     ]
 

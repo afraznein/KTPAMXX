@@ -111,6 +111,14 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_map_state_clear_order.py
 
+      - name: Prove the AMBuild pin report checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_check_ambuild_pin.py --selftest
+
+      - name: Test the AMBuild pin report build_linux.sh prints
+        working-directory: KTPAMXX
+        run: python3 scripts/test_check_ambuild_pin.py
+
       # Selftest first. A console changelevel skips DODX_OnChangelevel, so the activate
       # hook is the only reset every map change reaches.
       - name: Prove the dodx map-reset parity checks discriminate
@@ -158,6 +166,24 @@ jobs:
       - name: Test the deferred score send runs ahead of the stats pause
         working-directory: KTPAMXX
         run: python3 scripts/test_score_send_before_pause.py
+
+      # Selftest first, for the same reason as the gates above.
+      - name: Prove the dod_damage_pre pause-order checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_damage_pre_ahead_of_pause.py --selftest
+
+      - name: Test dod_damage_pre fires while stats are paused
+        working-directory: KTPAMXX
+        run: python3 scripts/test_damage_pre_ahead_of_pause.py
+
+      # Selftest first, for the same reason as the gates above.
+      - name: Prove the cheat-flag native checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_clear_cheat_flags_native.py --selftest
+
+      - name: Test dodx_clear_user_cheat_flags clears god and notarget
+        working-directory: KTPAMXX
+        run: python3 scripts/test_clear_cheat_flags_native.py
 
       # Selftest first, for the same reason as the gates above.
       - name: Prove the voice/signal allowlist checks discriminate
@@ -256,6 +282,39 @@ jobs:
           ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 \
             -Ipublic/amtl -o /tmp/test_task_deferred_clear scripts/test_task_deferred_clear.cpp
           /tmp/test_task_deferred_clear
+
+      # CFrameActionMngr when a RequestFrame callback changes map, compiled from the real
+      # CFrameAction.h. Two negative controls: the deliberate failure, and the pre-fix loop.
+      - name: Prove the frame-action clear test discriminates
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DNEGATIVE_CONTROL \
+            -Ipublic/amtl -o /tmp/test_frame_action_clear_neg scripts/test_frame_action_clear.cpp
+          if /tmp/test_frame_action_clear_neg; then
+            echo 'FAIL: the negative control PASSED, so this gate asserts nothing'
+            exit 1
+          fi
+          mkdir -p /tmp/cframe_prefix
+          cp amxmodx/amxmodx.h /tmp/cframe_prefix/
+          sed 's/^\t\twhile (callbacksToRun--.*)$/\t\twhile (callbacksToRun--)/' \
+            amxmodx/CFrameAction.h > /tmp/cframe_prefix/CFrameAction.h
+          test "$(grep -c '^.*while (callbacksToRun--)$' /tmp/cframe_prefix/CFrameAction.h)" = 1
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DCFRAMEACTION_SRC='"/tmp/cframe_prefix/CFrameAction.h"' \
+            -Ipublic/amtl -o /tmp/test_frame_action_clear_prefix scripts/test_frame_action_clear.cpp
+          if /tmp/test_frame_action_clear_prefix; then
+            echo 'FAIL: the pre-fix loop PASSED, so this gate does not catch the bug'
+            exit 1
+          fi
+          echo 'both negative controls failed as required'
+
+      - name: Test a map change inside a RequestFrame callback
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 \
+            -Ipublic/amtl -o /tmp/test_frame_action_clear scripts/test_frame_action_clear.cpp
+          /tmp/test_frame_action_clear
 
       # The schema-26 rewind stash and hitgroup clamp, same two-pass convention.
       - name: Prove the shot-rewind stash test discriminates

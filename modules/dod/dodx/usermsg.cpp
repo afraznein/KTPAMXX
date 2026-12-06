@@ -278,8 +278,8 @@ Nie ma damage event ...
 */
 void Client_Health_End(void* mValue)
 {
-    if ( !isModuleActive() )
-		return;
+	// dod_damage_pre changes gameplay, so it runs while stats are paused; only the stats writes wait.
+	const bool statsActive = isModuleActive();
 
 	if (!mPlayer)
 		return;
@@ -342,7 +342,7 @@ void Client_Health_End(void* mValue)
 
 					aim = pAttacker->aiming;
 
-					if ( weaponData[weapon].melee )
+					if ( statsActive && weaponData[weapon].melee )
 						pAttacker->saveShot(weapon);
 				}
 			}
@@ -403,6 +403,9 @@ void Client_Health_End(void* mValue)
 			}
 		}
 	}
+
+	if ( !statsActive )
+		return;
 
 	// Use effective damage for stats tracking
 	if ( pAttacker->index != mPlayer->index )

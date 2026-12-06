@@ -82,6 +82,12 @@ and pass every queued file to `ENGINE_FORCE_UNMODIFIED` while the server is `ss_
 and the engine `Host_Error`s, because `PF_ForceUnmodified` only accepts a new file during
 `ss_loading` (KTP-ReHLDS `rehlds/engine/pr_cmds.cpp`). The server dies mid-changelevel.
 
+**Where per-map plugin state is cleared:** `KTPAMX_ClearPluginMapState`, from
+`SV_InactivateClients_RH` (after `plugin_end` and `callNext`), not at activate. So anything
+registered after that point — `plugin_precache`, activate-time module forwards such as dodx's
+`controlpoints_init`, `plugin_init` — survives into the map. A `set_task` in two of those needs
+a `remove_task` first or it runs twice.
+
 **The gate:** `PF_precache_model_I_RH` does its once-per-map work only when
 `RehldsData->GetState() == ss_loading` (#198). Any other call goes straight to `callNext`
 and leaves the hook armed for the real load. Do not remove or loosen that condition, and
@@ -172,6 +178,7 @@ way, which is why this line and not their absence is the evidence. `grenade_slot
 | Native | Purpose |
 |--------|---------|
 | `dodx_set_user_noclip(id, noclip)` | Set player noclip mode (0/1) |
+| `dodx_clear_user_cheat_flags(id)` | Clear console `god` / `notarget` (`FL_GODMODE \| FL_NOTARGET`). A plugin calling it needs this dodx fielded first |
 | `dodx_set_user_class(id, classId)` | Set player class (1-6 or 0=random) |
 | `dodx_set_user_team(id, teamId, refresh)` | Set player team (1=Allies, 2=Axis, 3=Spec) |
 | `dodx_get_user_origin(id, Float:origin[3])` | Get player position |
@@ -182,7 +189,7 @@ way, which is why this line and not their absence is the evidence. `grenade_slot
 ### Damage Forward (v2.6.7)
 | Forward | Purpose |
 |---------|---------|
-| `dod_damage_pre(att, vic, dmg, wpn, hit, TA)` | Pre-damage hook, return modified damage |
+| `dod_damage_pre(att, vic, dmg, wpn, hit, TA)` | Pre-damage hook, return modified damage. Fires while stats are paused; `client_damage` does not |
 
 ### Aim / movement sampling (measure-only)
 Sampled once per usercmd from `SV_PlayerRunPreThink`. **Sensor, not detector** — reports geometry, applies no threshold, reaches no conclusion. A threshold added here would be a published one; keep the judgement in the private consumer. Counters reset on connect **and** disconnect so a mid-map substitute never inherits the previous occupant's numbers.

@@ -25,6 +25,28 @@ the prewarm's once-per-process latch stayed set with no request made. `ktp_disco
 now logs the return, frees the handle and re-opens the latch. Older modules always return 0,
 so this is inert on them.
 
+### Fixed - core: a map change from inside a `RequestFrame` callback no longer walks an emptied queue
+
+`ExecuteFrameCallbacks` fixes its count up front and then pops the queue. A callback that ran
+`server_cmd("map ...")` plus `server_exec()` reached `g_frameActionMngr.clear()` from the map-change
+teardown before it returned, so the loop carried on: it ran actions the next map's `plugin_init`
+had just queued in the old frame, then called `front()` on an empty deque, which only asserts, and
+executed and freed an action that `clear()` had already destroyed. `clear()` now bumps a
+generation the loop checks, and the loop also stops on an empty queue. Actions queued during the
+callback run on the next frame, as any action requested inside a frame already does. No fleet
+plugin calls `RequestFrame` today. Held by `scripts/test_frame_action_clear.cpp` (compiles the real
+`CFrameAction.h`; CI runs it shipped, as a negative control and against the pre-fix loop) and a new
+case in `scripts/test_reentry_guards.py`.
+
+### Documented - core: `plugin_end` on the `map` path runs after the engine shut the server down
+
+`Host_Map` calls `Host_ShutdownServer` before `SV_InactivateClients`, so on a console `map` (which
+KTPMatchHandler's changelevel watchdogs use) `plugin_end` runs after clients were dropped, entities
+freed and the log file closed; lines logged there reach UDP log addresses but not the file. The
+comment in `SV_InactivateClients_RH` claimed game state was still valid there; it now says that holds
+only for changelevel and restart. Behaviour is unchanged; running the hook before the shutdown would
+be a KTP-ReHLDS change.
+
 ### Fixed - dodx: the grenade attribution pool is cleared on every map activate
 
 `g_grenades` was cleared only in `DODX_OnChangelevel`, which hangs on `PF_changelevel_I` and so
@@ -39,6 +61,40 @@ covers every map-change path; Metamod's `ServerDeactivate` clears it too. The re
 `scripts/test_dodx_map_reset_parity.py` holds that: every reset in `DODX_OnChangelevel` must be
 made by the activate hook or a static helper it calls, with a `--selftest` of nine mutations.
 
+### Fixed - core: tasks the next map registers during a task-driven map change survive (#203)
+
+A task callback that runs `server_cmd("map ...")` plus `server_exec()` (KTPMatchHandler's two
+changelevel watchdogs do) changes map before it returns. The map-change clear inside it was
+deferred, the next map's `plugin_precache` and `plugin_init` registered their tasks into the
+slots it freed, and `startFrame` then ran `m_Tasks.clear()` on the outermost frame, destroying
+them and leaving `m_ActiveCount` counting tasks that no longer existed. The deferred vector clear
+is gone: each task is already freed one by one, so the outermost frame only ends the deferral.
+Held by `scripts/test_task_deferred_clear.cpp`, which compiles the real `CTask.cpp` (CI runs it
+shipped, as a negative control and against the pre-fix `startFrame`), and by
+`scripts/test_reentry_guards.py`.
+
+### Fixed - core: per-map plugin state is cleared before the next `plugin_precache` (#202)
+
+From the second map on, `KTPAMX_ReloadPlugins` cleared tasks, frame actions, menus, the handle
+tables (Array, Trie, DataPack, text parser, game config), HUD sync objects, dynamic admins, cvar
+hooks and xvars at `SV_ActivateServer`, after the new map's `plugin_precache` had run, so anything
+a plugin made in `plugin_precache` was gone by `plugin_init`. Those clears, and
+`modules_callPluginsUnloading` (ReAPI drops plugin hookchains there), moved to a new
+`KTPAMX_ClearPluginMapState`, which `SV_InactivateClients_RH` runs after `plugin_end` and after
+`callNext`, so fakeclient drops still see live plugin state. The first map is unchanged, and a
+failed changelevel clears nothing because the engine refuses before the hook. Anything registered
+after that point (precache, activate-time module forwards such as dodx's `controlpoints_init`,
+`plugin_init`) now survives into the map. Held by `scripts/test_map_state_clear_order.py`.
+
+### Changed - build: `build_linux.sh` reports the AMBuild it builds with against CI's pin
+
+CI pins AMBuild by commit (`AMBUILD_SHA` in `ci.yml`), but `build_linux.sh`, which makes the
+binaries that ship, accepted any importable `ambuild2` in `~/.ambuild-venv`. It now prints the
+installed AMBuild version and commit (from pip's `direct_url.json`) and warns when it is not the
+pinned one, or when it cannot tell. It only warns; the build goes on. The install hint reads the
+pin from `ci.yml` instead of carrying a second copy. `support/check_ambuild_pin.py`, tested by
+`scripts/test_check_ambuild_pin.py` in CI.
+
 ### Fixed - dodx: an invalid-map changelevel no longer tears down the map being played
 
 `DODX_OnChangelevel` cleared the CP list, the edict base and grenade tracking on every game-DLL
@@ -46,6 +102,30 @@ made by the activate hook or a static helper it calls, with a `--selftest` of ni
 recovery re-`Init`ed every slot (`ingame = false`), and DODX counted nothing for the rest of the
 map. It now tears down only when `pfnIsMapValid` accepts the target, the same test core latches
 `g_bMapChangeInProgress` on. An admin `changelevel` never reached this hook and is unchanged.
+
+### Added - dodx: `dodx_clear_user_cheat_flags(id)` clears console god and notarget
+
+The engine's `god` and `notarget` commands toggle `FL_GODMODE` / `FL_NOTARGET` and check
+`sv_cheats` only when toggled, so a flag set during practice mode survived the end of practice: a
+player in god mode cannot die, so nothing respawns him out of it until a round restart, team change
+or map change. Extension mode has no fun or engine module, so no plugin could clear them. The new
+native clears both on one player. **Field this dodx on all 24 servers before any plugin calls it:**
+AMXX resolves natives when a plugin loads, so a plugin built against it fails to load outright on an
+instance whose dodx lacks it. KTPPracticeMode's exit loop is the intended caller, as a follow-up
+after this module wave. Held by `scripts/test_clear_cheat_flags_native.py` (`--selftest`, nine
+mutations).
+
+### Fixed - dodx: `dod_damage_pre` fires while stats are paused
+
+`Client_Health_End` returned on `!isModuleActive()` before the forward, so every stats pause
+(KTPMatchHandler's wait for the first live round, each round freeze during a live match, and the
+stretch after a `.testmatch` until the next match or map) also switched off KTPGrenadeDamage's
+reduction, and grenades did full damage. The handler now resolves attacker, weapon and team attack
+and fires `dod_damage_pre`, with its heal-back, either way, then returns before `saveHit`, the
+melee `saveShot`, `client_damage` and the kill path when paused, so what stats record is unchanged.
+While paused it now also zeroes `v.dmg_take` on the Health message, as it always has while stats
+run. KTPGrenadeDamage is the only fleet plugin with a `dod_damage_pre` handler. Held by
+`scripts/test_damage_pre_ahead_of_pause.py` (`--selftest`, six mutations).
 
 ### Fixed - dodx: two flags taken inside the score deferral each keep their own CP
 

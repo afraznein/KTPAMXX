@@ -62,6 +62,8 @@ forward client_damage(attacker, victim, damage, wpnindex, hitplace, TA);
  *       victim still being alive — if the raw damage kills, the heal-back never
  *       runs, so 100% reduction cannot save a raw-lethal hit. A true
  *       pre-TakeDamage hook is deliberately not built.
+ * @note Fires while stats are paused (dodx_set_stats_paused, dodstats_pause);
+ *       client_damage and the hit/kill stats do not.
  * @note Grenade weapon IDs: DODW_HANDGRENADE (13), DODW_STICKGRENADE (14), DODW_MILLS_BOMB (36)
  *       DODW_STICKGRENADE_EX (15), DODW_HANDGRENADE_EX (16)
  */
@@ -576,6 +578,20 @@ native dodx_get_grenade_ammo_index(grenade_type);
  * @return         1 on success, 0 on failure
  */
 native dodx_set_user_noclip(id, noclip);
+
+/**
+ * Clear the console god and notarget cheats (FL_GODMODE | FL_NOTARGET) on a player.
+ * The engine checks sv_cheats only when either is toggled on, so a flag set while
+ * cheats were on survives turning sv_cheats off; call this when leaving that state.
+ *
+ * New native: a plugin that calls it fails to load on a server whose dodx does not
+ * register it, so the module has to be fielded first.
+ *
+ * @param id       Player index
+ * @return         1 on success, 0 if the player is not in game (an out-of-range
+ *                 index also logs a native error)
+ */
+native dodx_clear_user_cheat_flags(id);
 
 /**
  * Get player movetype. Replaces engine module entity_get_int(id, EV_INT_movetype)

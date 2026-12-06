@@ -45,7 +45,9 @@ public:
 	{
 		// In case a frame callback requests another frame, newly added frames won't be executed this way
 		int callbacksToRun = m_requestedFrames.length();
-		while (callbacksToRun--)
+		// A callback that changes map runs clear() and the next map's plugin_init before it returns.
+		const unsigned int generation = m_generation;
+		while (callbacksToRun-- && generation == m_generation && !m_requestedFrames.empty())
 		{
 			ke::AutoPtr<CFrameAction> action = ke::Move(m_requestedFrames.front());
 			m_requestedFrames.popFront();
@@ -55,6 +57,7 @@ public:
 
 	void clear()
 	{
+		m_generation++;
 		int count = m_requestedFrames.length();
 		while (count--)
 		{
@@ -64,6 +67,7 @@ public:
 
 private:
 	ke::Deque<ke::AutoPtr<CFrameAction>> m_requestedFrames;
+	unsigned int m_generation = 0;
 
 };
 
