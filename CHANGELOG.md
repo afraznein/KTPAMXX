@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - core: a map change from inside a `RequestFrame` callback no longer walks an emptied queue
+
+`ExecuteFrameCallbacks` fixes its count up front and then pops the queue. A callback that ran
+`server_cmd("map ...")` plus `server_exec()` reached `g_frameActionMngr.clear()` from the map-change
+teardown before it returned, so the loop carried on: it ran actions the next map's `plugin_init`
+had just queued in the old frame, then called `front()` on an empty deque, which only asserts, and
+executed and freed an action that `clear()` had already destroyed. `clear()` now bumps a
+generation the loop checks, and the loop also stops on an empty queue. Actions queued during the
+callback run on the next frame, as any action requested inside a frame already does. No fleet
+plugin calls `RequestFrame` today. Held by `scripts/test_frame_action_clear.cpp` (compiles the real
+`CFrameAction.h`; CI runs it shipped, as a negative control and against the pre-fix loop) and a new
+case in `scripts/test_reentry_guards.py`.
+
+### Documented - core: `plugin_end` on the `map` path runs after the engine shut the server down
+
+`Host_Map` calls `Host_ShutdownServer` before `SV_InactivateClients`, so on a console `map` (which
+KTPMatchHandler's changelevel watchdogs use) `plugin_end` runs after clients were dropped, entities
+freed and the log file closed; lines logged there reach UDP log addresses but not the file. The
+comment in `SV_InactivateClients_RH` claimed game state was still valid there; it now says that holds
+only for changelevel and restart. Behaviour is unchanged; running the hook before the shutdown would
+be a KTP-ReHLDS change.
+
 ### Fixed - dodx: the grenade attribution pool is cleared on every map activate
 
 `g_grenades` was cleared only in `DODX_OnChangelevel`, which hangs on `PF_changelevel_I` and so

@@ -3229,9 +3229,9 @@ static void SV_InactivateClients_RH(IRehldsHook_SV_InactivateClients *chain)
 	const bool deactivated = g_bRehldsExtensionInit && g_activated;
 	if (deactivated)
 	{
-		// KTP: Fire client disconnect forwards so plugins can clean up per-player state.
-		// Game state (edicts, player data) is still valid here — chain->callNext() hasn't
-		// run yet. This mirrors C_ServerDeactivate in Metamod mode (meta_api.cpp:754).
+		// KTP: Fire client disconnect forwards, as C_ServerDeactivate does under Metamod. Edicts
+		// and player data are still valid on changelevel and restart, but not on `map`: Host_Map
+		// has already run Host_ShutdownServer (clients dropped, edicts freed, log file closed).
 		for (int i = 1; i <= gpGlobals->maxClients; ++i)
 		{
 			CPlayer *pPlayer = GET_PLAYER_POINTER_I(i);
