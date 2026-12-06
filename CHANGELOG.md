@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - tools: `tools/amxx-inspect/`, read-only dumpers for compiled `.amxx` plugins
+
+Three standard-library scripts that list a plugin's natives, its version- and sha-shaped strings, and the natives and publics two builds do not share. They lived only on one workstation; nothing in the build or the shipped plugins uses them.
+
 ### Changed - ktp_discord.inc 1.3.7: the relay's certificate is verified
 
 Both senders, `ktp_discord_prewarm` and `ktp_discord_curl_post`, set
