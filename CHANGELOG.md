@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Three standard-library scripts that list a plugin's natives, its version- and sha-shaped strings, and the natives and publics two builds do not share. They lived only on one workstation; nothing in the build or the shipped plugins uses them.
 
+### Changed - ktp_discord.inc 1.3.7: the relay's certificate is verified
+
+Both senders, `ktp_discord_prewarm` and `ktp_discord_curl_post`, set
+`CURLOPT_SSL_VERIFYPEER 0`, so every plugin that includes this file sent `X-Relay-Auth`
+over TLS that accepted any certificate. KTPMatchHandler fixed its own copy in its #78. They
+now set `VERIFYPEER 1` and `VERIFYHOST 2` through `ktp_discord_curl_tls`. **Ordering:** this
+needs amxxcurl 1.4.0-ktp or later on the instance. The older module has no usable CA bundle,
+so every Discord request from a plugin rebuilt against this include fails there with curl
+code 77. Ship rebuilt consumers only where the module is 1.4.0+.
+
+### Fixed - ktp_discord.inc 1.3.7: a perform that did not start leaked its handle
+
+`curl_easy_perform` reports a transfer that did not start (amxxcurl 1.3.19+), and then the
+completion callback never fires. Both senders ignored the return, so the handle leaked and
+the prewarm's once-per-process latch stayed set with no request made. `ktp_discord_curl_start`
+now logs the return, frees the handle and re-opens the latch. Older modules always return 0,
+so this is inert on them.
+
 ### Fixed - core: a map change from inside a `RequestFrame` callback no longer walks an emptied queue
 
 `ExecuteFrameCallbacks` fixes its count up front and then pops the queue. A callback that ran

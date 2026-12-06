@@ -5,11 +5,22 @@
  * Uses discord.ini for configuration and AMXX curl module for HTTP requests.
  *
  * AUTHOR: Nein_
- * VERSION: 1.3.6
- * DATE: 2026-07-06
+ * VERSION: 1.3.7
+ * DATE: 2026-12-05
  * GITHUB: https://github.com/KTP-Community
  *
  * CHANGELOG:
+ * v1.3.7 (2026-12-05)
+ *   * CHANGED: certificates are verified. Both senders set VERIFYPEER 1 and
+ *     VERIFYHOST 2 instead of VERIFYPEER 0, so X-Relay-Auth no longer goes
+ *     over TLS that accepts any certificate. Needs amxxcurl 1.4.0-ktp or later
+ *     on the instance: the older module has no usable CA bundle and fails
+ *     every request with curl code 77.
+ *   * FIXED: a perform that did not start leaked the handle and, for the
+ *     prewarm, burned the once-per-process latch. The non-zero return is now
+ *     logged, the handle freed and the latch re-opened. Older modules always
+ *     return 0, so this is inert on them.
+ *
  * v1.3.6 (2026-07-06)
  *   * FIXED: escape stripped every byte >= 128, mangling non-ASCII player
  *     names (Cyrillic/CJK/accents) in every audit embed fleet-wide. Valid
@@ -120,7 +131,7 @@
 
 // NOTE: nothing reads this constant at runtime — it exists so bundled
 // copies of the include can be identified; keep it matching the changelog.
-#define KTP_DISCORD_VERSION "1.3.6"
+#define KTP_DISCORD_VERSION "1.3.7"
 
 // Channel types
 #define KTP_DISCORD_CHANNEL_DEFAULT     0   // Main channel (discord_channel_id)
@@ -725,6 +736,33 @@ stock ktp_discord_init_headers()
 }
 
 /**
+ * Internal: verify the relay's certificate against the module's CA bundle.
+ * amxxcurl before 1.4.0-ktp has no usable bundle and fails this with code 77.
+ */
+stock ktp_discord_curl_tls(CURL:curl)
+{
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2);
+}
+
+/**
+ * Internal: start the transfer. On a non-zero return the completion callback
+ * never fires, so the handle is freed here.
+ *
+ * @return  true if the transfer started
+ */
+stock bool:ktp_discord_curl_start(CURL:curl)
+{
+    new ret = curl_easy_perform(curl, "ktp_discord_curl_callback");
+    if (ret != 0) {
+        log_amx("[KTP Discord] curl perform did not start (%d)", ret);
+        curl_easy_cleanup(curl);
+        return false;
+    }
+    return true;
+}
+
+/**
  * Pre-warm the TLS connection to the Discord relay.
  * Fires a lightweight health check request so the DNS + TCP + TLS handshake
  * happens during plugin load (not during admin actions like .changemap).
@@ -760,14 +798,15 @@ stock ktp_discord_prewarm()
     if (!curl) return;
 
     curl_easy_setopt(curl, CURLOPT_URL, healthUrl);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_discord_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 2);
     curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1);
     curl_easy_setopt(curl, CURLOPT_DNS_CACHE_TIMEOUT, 300);
 
     // GET request (no POST data)
-    curl_easy_perform(curl, "ktp_discord_curl_callback");
+    if (!ktp_discord_curl_start(curl))
+        g_ktpDiscordPrewarmed = false;
 }
 
 /**
@@ -787,8 +826,7 @@ stock ktp_discord_curl_post(const url[], const payload[])
     // Set URL
     curl_easy_setopt(curl, CURLOPT_URL, url);
 
-    // Disable SSL verification (server may not have CA bundle)
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_discord_curl_tls(curl);
 
     // Use persistent headers (created once at config load, never freed per-request)
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_ktpDiscordCurlHeaders);
@@ -807,7 +845,7 @@ stock ktp_discord_curl_post(const url[], const payload[])
     curl_easy_setopt(curl, CURLOPT_DNS_CACHE_TIMEOUT, 300);
 
     // Perform request asynchronously
-    curl_easy_perform(curl, "ktp_discord_curl_callback");
+    ktp_discord_curl_start(curl);
 }
 
 /**
