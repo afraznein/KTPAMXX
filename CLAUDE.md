@@ -178,6 +178,7 @@ way, which is why this line and not their absence is the evidence. `grenade_slot
 | Native | Purpose |
 |--------|---------|
 | `dodx_set_user_noclip(id, noclip)` | Set player noclip mode (0/1) |
+| `dodx_clear_user_cheat_flags(id)` | Clear console `god` / `notarget` (`FL_GODMODE \| FL_NOTARGET`). A plugin calling it needs this dodx fielded first |
 | `dodx_set_user_class(id, classId)` | Set player class (1-6 or 0=random) |
 | `dodx_set_user_team(id, teamId, refresh)` | Set player team (1=Allies, 2=Axis, 3=Spec) |
 | `dodx_get_user_origin(id, Float:origin[3])` | Get player position |
@@ -188,7 +189,7 @@ way, which is why this line and not their absence is the evidence. `grenade_slot
 ### Damage Forward (v2.6.7)
 | Forward | Purpose |
 |---------|---------|
-| `dod_damage_pre(att, vic, dmg, wpn, hit, TA)` | Pre-damage hook, return modified damage |
+| `dod_damage_pre(att, vic, dmg, wpn, hit, TA)` | Pre-damage hook, return modified damage. Fires while stats are paused; `client_damage` does not |
 
 ### Aim / movement sampling (measure-only)
 Sampled once per usercmd from `SV_PlayerRunPreThink`. **Sensor, not detector** — reports geometry, applies no threshold, reaches no conclusion. A threshold added here would be a published one; keep the judgement in the private consumer. Counters reset on connect **and** disconnect so a mid-map substitute never inherits the previous occupant's numbers.

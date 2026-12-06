@@ -1516,6 +1516,22 @@ static cell AMX_NATIVE_CALL dodx_set_user_noclip(AMX *amx, cell *params)
 	return 1;
 }
 
+// KTP: Clear console god/notarget; the engine checks sv_cheats only when they are toggled on.
+// dodx_clear_user_cheat_flags(id)
+static cell AMX_NATIVE_CALL dodx_clear_user_cheat_flags(AMX *amx, cell *params)
+{
+	int index = params[1];
+	CHECK_PLAYER(index);
+
+	CPlayer* pPlayer = GET_PLAYER_POINTER_I(index);
+	if (!pPlayer->pEdict || !pPlayer->pEdict->pvPrivateData)
+		return 0;
+
+	pPlayer->pEdict->v.flags &= ~(FL_GODMODE | FL_NOTARGET);
+
+	return 1;
+}
+
 // KTP: Get player movetype (for diagnostics — no engine module in extension mode)
 // dodx_get_user_movetype(id)
 // Returns: movetype value (3=WALK, 8=NOCLIP, etc.) or -1 on error
@@ -3058,6 +3074,7 @@ AMX_NATIVE_INFO base_Natives[] =
 
 	// KTP: Noclip control (extension mode compatible)
 	{"dodx_set_user_noclip", dodx_set_user_noclip},
+	{"dodx_clear_user_cheat_flags", dodx_clear_user_cheat_flags},
 	{"dodx_get_user_movetype", dodx_get_user_movetype},
 	{"dodx_debug_player_state", dodx_debug_player_state},
 	{"dodx_send_ammox", dodx_send_ammox},

@@ -108,6 +108,8 @@ build_linux.sh
 scripts/*.py
 !scripts/test_stats_life_boundaries.py
 !scripts/test_reentry_guards.py
+!scripts/test_damage_pre_ahead_of_pause.py
+!scripts/test_clear_cheat_flags_native.py
 
 !scripts/test_native_param_contracts.py
 !scripts/test_grenade_slot_log.py

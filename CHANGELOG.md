@@ -85,6 +85,30 @@ recovery re-`Init`ed every slot (`ingame = false`), and DODX counted nothing for
 map. It now tears down only when `pfnIsMapValid` accepts the target, the same test core latches
 `g_bMapChangeInProgress` on. An admin `changelevel` never reached this hook and is unchanged.
 
+### Added - dodx: `dodx_clear_user_cheat_flags(id)` clears console god and notarget
+
+The engine's `god` and `notarget` commands toggle `FL_GODMODE` / `FL_NOTARGET` and check
+`sv_cheats` only when toggled, so a flag set during practice mode survived the end of practice: a
+player in god mode cannot die, so nothing respawns him out of it until a round restart, team change
+or map change. Extension mode has no fun or engine module, so no plugin could clear them. The new
+native clears both on one player. **Field this dodx on all 24 servers before any plugin calls it:**
+AMXX resolves natives when a plugin loads, so a plugin built against it fails to load outright on an
+instance whose dodx lacks it. KTPPracticeMode's exit loop is the intended caller, as a follow-up
+after this module wave. Held by `scripts/test_clear_cheat_flags_native.py` (`--selftest`, nine
+mutations).
+
+### Fixed - dodx: `dod_damage_pre` fires while stats are paused
+
+`Client_Health_End` returned on `!isModuleActive()` before the forward, so every stats pause
+(KTPMatchHandler's wait for the first live round, each round freeze during a live match, and the
+stretch after a `.testmatch` until the next match or map) also switched off KTPGrenadeDamage's
+reduction, and grenades did full damage. The handler now resolves attacker, weapon and team attack
+and fires `dod_damage_pre`, with its heal-back, either way, then returns before `saveHit`, the
+melee `saveShot`, `client_damage` and the kill path when paused, so what stats record is unchanged.
+While paused it now also zeroes `v.dmg_take` on the Health message, as it always has while stats
+run. KTPGrenadeDamage is the only fleet plugin with a `dod_damage_pre` handler. Held by
+`scripts/test_damage_pre_ahead_of_pause.py` (`--selftest`, six mutations).
+
 ### Fixed - dodx: two flags taken inside the score deferral each keep their own CP
 
 A capture's `ObjScore` arrives before its `SetObj`, so the score was marked pending and resolved
