@@ -84,9 +84,9 @@ if ! python3 -c "import ambuild2" 2>/dev/null; then
     echo "AMBuild not found. Installing..."
 
     if [ ! -d "support/ambuild" ]; then
-        # Same AMBuild commit CI pins (AMBUILD_SHA in .github/workflows/ci.yml).
-        echo "ERROR: AMBuild is not installed in $VENV_DIR. Install the pinned build with:"
-        echo "  pip install 'git+https://github.com/alliedmodders/ambuild.git@5b0aa725beef33c9cf6a1b00659a010c3d9120d3'"
+        AMBUILD_PIN="$(sed -n 's/^ *AMBUILD_SHA: *\([0-9a-f]\{40\}\) *$/\1/p' .github/workflows/ci.yml | head -1)"
+        echo "ERROR: AMBuild is not installed in $VENV_DIR. Install the commit CI pins with:"
+        echo "  pip install 'git+https://github.com/alliedmodders/ambuild.git@${AMBUILD_PIN:-<AMBUILD_SHA in .github/workflows/ci.yml>}'"
         exit 1
     fi
 
@@ -97,6 +97,7 @@ if ! python3 -c "import ambuild2" 2>/dev/null; then
 else
     echo "AMBuild already installed!"
 fi
+python3 support/check_ambuild_pin.py .github/workflows/ci.yml || true
 echo ""
 
 # public/amtl is a submodule. A non-recursive clone leaves it empty and the compile

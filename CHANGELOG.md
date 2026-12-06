@@ -43,6 +43,40 @@ covers every map-change path; Metamod's `ServerDeactivate` clears it too. The re
 `scripts/test_dodx_map_reset_parity.py` holds that: every reset in `DODX_OnChangelevel` must be
 made by the activate hook or a static helper it calls, with a `--selftest` of nine mutations.
 
+### Fixed - core: tasks the next map registers during a task-driven map change survive (#203)
+
+A task callback that runs `server_cmd("map ...")` plus `server_exec()` (KTPMatchHandler's two
+changelevel watchdogs do) changes map before it returns. The map-change clear inside it was
+deferred, the next map's `plugin_precache` and `plugin_init` registered their tasks into the
+slots it freed, and `startFrame` then ran `m_Tasks.clear()` on the outermost frame, destroying
+them and leaving `m_ActiveCount` counting tasks that no longer existed. The deferred vector clear
+is gone: each task is already freed one by one, so the outermost frame only ends the deferral.
+Held by `scripts/test_task_deferred_clear.cpp`, which compiles the real `CTask.cpp` (CI runs it
+shipped, as a negative control and against the pre-fix `startFrame`), and by
+`scripts/test_reentry_guards.py`.
+
+### Fixed - core: per-map plugin state is cleared before the next `plugin_precache` (#202)
+
+From the second map on, `KTPAMX_ReloadPlugins` cleared tasks, frame actions, menus, the handle
+tables (Array, Trie, DataPack, text parser, game config), HUD sync objects, dynamic admins, cvar
+hooks and xvars at `SV_ActivateServer`, after the new map's `plugin_precache` had run, so anything
+a plugin made in `plugin_precache` was gone by `plugin_init`. Those clears, and
+`modules_callPluginsUnloading` (ReAPI drops plugin hookchains there), moved to a new
+`KTPAMX_ClearPluginMapState`, which `SV_InactivateClients_RH` runs after `plugin_end` and after
+`callNext`, so fakeclient drops still see live plugin state. The first map is unchanged, and a
+failed changelevel clears nothing because the engine refuses before the hook. Anything registered
+after that point (precache, activate-time module forwards such as dodx's `controlpoints_init`,
+`plugin_init`) now survives into the map. Held by `scripts/test_map_state_clear_order.py`.
+
+### Changed - build: `build_linux.sh` reports the AMBuild it builds with against CI's pin
+
+CI pins AMBuild by commit (`AMBUILD_SHA` in `ci.yml`), but `build_linux.sh`, which makes the
+binaries that ship, accepted any importable `ambuild2` in `~/.ambuild-venv`. It now prints the
+installed AMBuild version and commit (from pip's `direct_url.json`) and warns when it is not the
+pinned one, or when it cannot tell. It only warns; the build goes on. The install hint reads the
+pin from `ci.yml` instead of carrying a second copy. `support/check_ambuild_pin.py`, tested by
+`scripts/test_check_ambuild_pin.py` in CI.
+
 ### Fixed - dodx: an invalid-map changelevel no longer tears down the map being played
 
 `DODX_OnChangelevel` cleared the CP list, the edict base and grenade tracking on every game-DLL

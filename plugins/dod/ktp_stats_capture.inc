@@ -631,9 +631,9 @@ stock ksc_cfg() {
 	set_task(KSC_SHOT_MISS_FLUSH_SECS, "ksc_shot_miss_flush_task", KSC_TASK_SHOT_MISS_FLUSH, .flags="b")
 	ksc_capture_map_revision()
 
-	// The arm that actually survives a changelevel. controlpoints_init runs
-	// before the extension-mode map-change path wipes the task list, so its own
-	// arm only reaches the log on a cold boot; plugin_cfg runs after the wipe.
+	// The map-change task clear runs before both this and controlpoints_init,
+	// so both arms survive into the map. ksc_arm_flag_positions() removes before
+	// it sets, which keeps the pair to one task.
 	ksc_arm_flag_positions()
 }
 
@@ -2619,9 +2619,9 @@ public controlpoints_init() {
 	// The data being emitted (g_kscFlagName/g_kscFlagCount) is cached above
 	// already, so the delayed task has nothing left to look up.
 	//
-	// This arm alone only ever fires on the boot map: KTPAMX_ReloadPlugins()
-	// wipes the task list after dodx fires this forward, so ksc_cfg()'s arm is
-	// the surviving one. Keep this one for dodx's post-plugin_cfg InitObj re-fire.
+	// The map-change task clear runs before dodx fires this forward, so this arm
+	// survives as ksc_cfg()'s does; the remove-before-set keeps them to one task.
+	// Keep this one for dodx's post-plugin_cfg InitObj re-fire.
 	g_kscFlagPosPending = true
 	ksc_arm_flag_positions()
 }

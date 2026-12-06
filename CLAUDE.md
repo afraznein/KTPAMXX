@@ -82,6 +82,12 @@ and pass every queued file to `ENGINE_FORCE_UNMODIFIED` while the server is `ss_
 and the engine `Host_Error`s, because `PF_ForceUnmodified` only accepts a new file during
 `ss_loading` (KTP-ReHLDS `rehlds/engine/pr_cmds.cpp`). The server dies mid-changelevel.
 
+**Where per-map plugin state is cleared:** `KTPAMX_ClearPluginMapState`, from
+`SV_InactivateClients_RH` (after `plugin_end` and `callNext`), not at activate. So anything
+registered after that point — `plugin_precache`, activate-time module forwards such as dodx's
+`controlpoints_init`, `plugin_init` — survives into the map. A `set_task` in two of those needs
+a `remove_task` first or it runs twice.
+
 **The gate:** `PF_precache_model_I_RH` does its once-per-map work only when
 `RehldsData->GetState() == ss_loading` (#198). Any other call goes straight to `callNext`
 and leaves the hook armed for the real load. Do not remove or loosen that condition, and
