@@ -187,7 +187,8 @@
 // The zero-spread counterfactual (spread_x / spread_y / spread_class at x10000)
 // is the standing claim on that budget -- see infra-shot-attribution -- and it
 // does NOT fit at 960: raising this constant is part of landing it, not a
-// separate tidy-up. Anything else spending the headroom first should say so.
+// separate tidy-up. Anything else spending the headroom first should say so:
+// frame_gap (stats_logging 1.40.0, up to 21 B) does.
 #define KSC_SHOT_BUF_LINE_LEN    960
 #define KSC_SHOT_FLUSH_SECS      1.0
 
@@ -3315,17 +3316,20 @@ public dod_client_weapon_fire(id, weapon, Float:gametime) {
 
 	// The rewind belongs to the cmd, not to a weapon or a hit: no hitscan gate, so
 	// misses carry it too. Analysis filters on weapon_id instead.
-	new rw_flags = -1, rw_depth = -1, rw_want = -1
-	new rw[3]
-	if (ksc_shot_detail_enabled() && dodx_get_shot_rewind(id, rw) == 1) {
+	// frame_gap is how late the server frame that ran this cmd was, in us: the
+	// late-frame vs clean-frame split for hit share. -1 when the engine lacks it.
+	new rw_flags = -1, rw_depth = -1, rw_want = -1, frame_gap = -1
+	new rw[4]
+	if (ksc_shot_detail_enabled() && dodx_get_shot_rewind2(id, rw) == 1) {
 		rw_flags = rw[0]
 		rw_depth = rw[1]
 		rw_want = rw[2]
+		frame_gap = rw[3]
 	}
 
 	new line[KSC_SHOT_BUF_LINE_LEN]
 	formatex(line, charsmax(line),
-		"^"%s^" triggered ^"shot^" (weapon_id ^"%d^") (position ^"%s^") (yaw ^"%.2f^") (pitch ^"%.2f^") (prone ^"%d^") (map ^"%s^") (matchid ^"%s^") (half ^"%d^") (game_time ^"%.2f^") (event_epoch ^"%d^") (sequence ^"%d^") (tgt_userid ^"%d^") (tgt_health ^"%d^") (tgt_dead ^"%d^") (tgt_team ^"%d^") (shooter_team ^"%d^") (shot_ping ^"%d^") (shot_loss ^"%d^") (cmd_traces ^"%d^") (trace_frac ^"%d^") (trace_flags ^"%d^") (cmd_all_traces ^"%d^") (net_lerp ^"%d^") (net_dropped ^"%d^") (net_backup ^"%d^") (net_cmds ^"%d^") (shooter_flags ^"%d^") (shooter_speed ^"%d^") (shooter_stamina ^"%d^") (hitgroup ^"%d^") (rw_flags ^"%d^") (rw_depth ^"%d^") (rw_want ^"%d^") (tgt_shift ^"%d^")",
+		"^"%s^" triggered ^"shot^" (weapon_id ^"%d^") (position ^"%s^") (yaw ^"%.2f^") (pitch ^"%.2f^") (prone ^"%d^") (map ^"%s^") (matchid ^"%s^") (half ^"%d^") (game_time ^"%.2f^") (event_epoch ^"%d^") (sequence ^"%d^") (tgt_userid ^"%d^") (tgt_health ^"%d^") (tgt_dead ^"%d^") (tgt_team ^"%d^") (shooter_team ^"%d^") (shot_ping ^"%d^") (shot_loss ^"%d^") (cmd_traces ^"%d^") (trace_frac ^"%d^") (trace_flags ^"%d^") (cmd_all_traces ^"%d^") (net_lerp ^"%d^") (net_dropped ^"%d^") (net_backup ^"%d^") (net_cmds ^"%d^") (shooter_flags ^"%d^") (shooter_speed ^"%d^") (shooter_stamina ^"%d^") (hitgroup ^"%d^") (rw_flags ^"%d^") (rw_depth ^"%d^") (rw_want ^"%d^") (tgt_shift ^"%d^") (frame_gap ^"%d^")",
 		pstr, weapon, pos,
 		has_angles ? ksc_shot_angle(angles[1]) : -999.0,
 		has_angles ? ksc_shot_angle(angles[0]) : -999.0,
@@ -3336,7 +3340,7 @@ public dod_client_weapon_fire(id, weapon, Float:gametime) {
 		cmd_all_traces,
 		net_lerp, net_dropped, net_backup, net_cmds,
 		shooter_flags, shooter_speed, shooter_stamina,
-		hitgroup, rw_flags, rw_depth, rw_want, tgt_shift)
+		hitgroup, rw_flags, rw_depth, rw_want, tgt_shift, frame_gap)
 
 	ksc_shot_buffer(line)
 

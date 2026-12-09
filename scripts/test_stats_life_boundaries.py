@@ -1332,6 +1332,7 @@ def test_shot_wire_line_fits_shot_buffer() -> None:
         "rw_depth": "9999",              # KTPShotGeom::clampMs, 0-9999; -1 when none
         "rw_want": "9999",               # same clamp
         "tgt_shift": "9999",             # clampMs on units, 0-9999; -1 when none
+        "frame_gap": "999999",           # KTPShotGeom::clampUs, 0-999999; -1 when none
     }
     # %.2f fields with a provable bound: ksc_shot_angle clamps to +/-360 and the
     # no-angles sentinel is -999.0, so -999.00 is the widest either can print.
@@ -1652,15 +1653,19 @@ def test_schema26_shot_hitgroup_rewind_and_manifest_ceiling() -> None:
     # the hitscan-firearm block that guards target state, so misses carry it.
     target_block = fire[fire.index("dodx_get_shot_target4("):fire.index("hitgroup = target[21]")]
     assert "dodx_get_shot_rewind" not in target_block
-    assert "if (ksc_shot_detail_enabled() && dodx_get_shot_rewind(id, rw) == 1)" in fire
-    before(fire, "hitgroup = target[21]", "dodx_get_shot_rewind(id, rw)")
+    assert "new rw[4]" in fire
+    assert "if (ksc_shot_detail_enabled() && dodx_get_shot_rewind2(id, rw) == 1)" in fire
+    assert "dodx_get_shot_rewind(" not in CAPTURE
+    assert "frame_gap = rw[3]" in fire
+    before(fire, "hitgroup = target[21]", "dodx_get_shot_rewind2(id, rw)")
     fmt = fire[fire.index('triggered ^"shot^"'):]
     fmt = fmt[:fmt.index('",')]
     assert "trace_start_off" not in fmt and "trace_start_off" not in fire
     # tgt_shift is appended after the schema-26 group: the daemon reads it by name and
     # stores NULL when absent, so it needs no contract bump.
-    assert fmt.endswith('(hitgroup ^"%d^") (rw_flags ^"%d^") (rw_depth ^"%d^") (rw_want ^"%d^") (tgt_shift ^"%d^")')
-    assert "hitgroup, rw_flags, rw_depth, rw_want, tgt_shift)" in fire
+    # frame_gap is appended after it on the same terms.
+    assert fmt.endswith('(hitgroup ^"%d^") (rw_flags ^"%d^") (rw_depth ^"%d^") (rw_want ^"%d^") (tgt_shift ^"%d^") (frame_gap ^"%d^")')
+    assert "hitgroup, rw_flags, rw_depth, rw_want, tgt_shift, frame_gap)" in fire
     assert "has_angles ? ksc_shot_angle(angles[1]) : -999.0" in fire
     assert "has_angles ? ksc_shot_angle(angles[0]) : -999.0" in fire
     assert "floatclamp(a, -360.0, 360.0)" in function_body(CAPTURE, "stock Float:ksc_shot_angle")
@@ -1985,7 +1990,8 @@ def test_dodx_shot_target3_is_target2_plus_hitgroup() -> None:
     assert three[21:] == [("21", "sg.tgtHitgroup")], three[21:]
     assert re.search(r"^native dodx_get_shot_target2\(id, weapon, target\[21\]\);", DODX_INCLUDE, re.M)
     assert re.search(r"^native dodx_get_shot_target3\(id, weapon, target\[22\]\);", DODX_INCLUDE, re.M)
-    for name in ("dodx_get_shot_target2", "dodx_get_shot_target3", "dodx_get_shot_rewind"):
+    for name in ("dodx_get_shot_target2", "dodx_get_shot_target3", "dodx_get_shot_rewind",
+                 "dodx_get_shot_rewind2"):
         assert re.search(r'\{"' + name + r'",\s+' + name + r"\}", DODX_NATIVE), f"{name} not registered"
     capture = function_body(DODX_MODULE, "static void KTPCaptureShotGeom(")
     before(capture, "sg.tgtEntIndex = tgtIdx;", "sg.tgtHitgroup = KTPShotGeom::clampHitgroup(ptr->iHitgroup);")
@@ -2022,6 +2028,28 @@ def test_dodx_rewind_is_stamped_per_cmd_inside_the_rewind_window() -> None:
     before(rewind, "out[0] = out[1] = out[2] = -1;", "CHECK_PLAYER(index);")
     assert "readRewind(rw)" in rewind
     assert re.search(r"^native dodx_get_shot_rewind\(id, rw\[3\]\);", DODX_INCLUDE, re.M)
+
+
+def test_dodx_shot_rewind2_is_rewind_plus_frame_gap() -> None:
+    # rewind2 = rewind + the engine's frame gap, under a new name: rewind keeps writing
+    # exactly three cells, so a plugin built against rw[3] is never overrun.
+    # The sentinel fill line (out[0] = out[1] = ... = -1) is not a copied cell.
+    one = [c for c in _native_out_cells("static cell AMX_NATIVE_CALL dodx_get_shot_rewind(") if c[1] != "out[1] = out[2] = -1"]
+    two = [c for c in _native_out_cells("static cell AMX_NATIVE_CALL dodx_get_shot_rewind2(") if c[1] != "out[1] = out[2] = out[3] = -1"]
+    assert one == [("0", "rw[0]"), ("1", "rw[1]"), ("2", "rw[2]")], one
+    assert two[:3] == one and two[3:] == [("3", "rw[3]")], two
+    rewind2 = function_body(DODX_NATIVE, "static cell AMX_NATIVE_CALL dodx_get_shot_rewind2(")
+    before(rewind2, "out[0] = out[1] = out[2] = out[3] = -1;", "CHECK_PLAYER(index);")
+    assert "readRewind(rw)" in rewind2
+    assert re.search(r"^native dodx_get_shot_rewind2\(id, rw\[4\]\);", DODX_INCLUDE, re.M)
+    geom = (ROOT / "modules" / "dod" / "dodx" / "KTPShotGeom.h").read_text(encoding="utf-8")
+    assert "out[3] = rwFrameGapUs;" in geom
+    assert "rwFrameGapUs = (frameGapUs < 0.0f) ? -1 : clampUs(frameGapUs);" in geom
+    # Read in the same PreThink stamp as the record, from the same open window.
+    prethink = function_body(DODX_MODULE, "static void DODX_OnPlayerPreThink(")
+    before(prethink, "g_ktpRewindApi->GetCurrent(index - 1, &rw)", "GetFrameGap(index - 1, &gapUs)")
+    before(prethink, "GetFrameGap(index - 1, &gapUs)", "pPlayer->ktpShot.stampRewind(")
+    assert "g_ktpRewindFrameApi = frame;" in function_body(DODX_MODULE, "static void DODX_ResolveRewindApi(")
 
 
 def test_causal_parent_links_are_appended_once_and_omit_an_untracked_zero() -> None:

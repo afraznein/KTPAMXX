@@ -2712,13 +2712,40 @@ static cell AMX_NATIVE_CALL dodx_get_shot_rewind(AMX *amx, cell *params)
 	if (!pPlayer->ingame || !pPlayer->pEdict || pPlayer->pEdict->free)
 		return 0;
 
-	int rw[3];
+	int rw[4];
 	if (!pPlayer->ktpShot.readRewind(rw))
 		return 0;
 
 	out[0] = rw[0];
 	out[1] = rw[1];
 	out[2] = rw[2];
+	return 1;
+}
+
+// KTP: dodx_get_shot_rewind's 3 cells in the same order, plus [3] the gap of the
+// server frame that ran the cmd's packet, in us (0-999999; -1 on an engine without
+// ktp_rewind_frame_v1). A new name, never a widened rewind: a plugin built against
+// rw[3] must not have a fourth cell written past its array.
+static cell AMX_NATIVE_CALL dodx_get_shot_rewind2(AMX *amx, cell *params)
+{
+	cell *out = MF_GetAmxAddr(amx, params[2]);
+	out[0] = out[1] = out[2] = out[3] = -1;
+
+	int index = params[1];
+	CHECK_PLAYER(index);
+
+	CPlayer *pPlayer = GET_PLAYER_POINTER_I(index);
+	if (!pPlayer->ingame || !pPlayer->pEdict || pPlayer->pEdict->free)
+		return 0;
+
+	int rw[4];
+	if (!pPlayer->ktpShot.readRewind(rw))
+		return 0;
+
+	out[0] = rw[0];
+	out[1] = rw[1];
+	out[2] = rw[2];
+	out[3] = rw[3];
 	return 1;
 }
 
@@ -3128,6 +3155,7 @@ AMX_NATIVE_INFO base_Natives[] =
 	{"dodx_get_shot_target3",                dodx_get_shot_target3},
 	{"dodx_get_shot_target4",                dodx_get_shot_target4},
 	{"dodx_get_shot_rewind",                 dodx_get_shot_rewind},
+	{"dodx_get_shot_rewind2",                dodx_get_shot_rewind2},
 	{"dodx_get_shot_traces",                 dodx_get_shot_traces},
 	{"dodx_get_shot_miss",                   dodx_get_shot_miss},
 
