@@ -1455,6 +1455,24 @@ native dodx_get_shot_target4(id, weapon, target[23]);
 native dodx_get_shot_rewind(id, rw[3]);
 
 /**
+ * dodx_get_shot_rewind's 3 cells in the same order, plus:
+ *
+ *  [3] frame gap, us: realtime - oldrealtime of the server frame that ran the
+ *      shot's packet, 0-999999. A clean frame on the 1500 fps grid is about 667;
+ *      a late one is the stall the cmd waited out. -1 on an engine without
+ *      ktp_rewind_frame_v1, with [0]-[2] still filled.
+ *
+ * A new name rather than a widened dodx_get_shot_rewind, for the same reason as
+ * the target natives. Same destructive, cmd-paired read; reading both for one
+ * shot returns 0 from the second.
+ *
+ * @param id        Firing player index (the forward's id argument)
+ * @param rw        Output, 4 cells as above
+ * @return  1 when a record belongs to this shot's cmd, 0 otherwise (all -1)
+ */
+native dodx_get_shot_rewind2(id, rw[4]);
+
+/**
  * How many traces the shooter owned in the calling shot's usercmd, whatever they
  * hit. The same counter dodx_get_shot_target3 reports as target[11], read without
  * routing through the target stash. Measurement only.

@@ -292,6 +292,9 @@ struct KTPShotGeom
 	int rwFlags;           // ktp_rewind flag bits, 7 of them
 	int rwDepthMs;         // 0-9999
 	int rwWantMs;          // 0-9999
+	// realtime - oldrealtime of the server frame that ran this packet (engine
+	// ktp_rewind_frame_v1), 0-999999 us; -1 on an engine without that API.
+	int rwFrameGapUs;
 
 	// THE RAY OF THE CMD'S FIRST SHOOTER-OWNED TRACE, stashed RAW.
 	//
@@ -391,7 +394,8 @@ struct KTPShotGeom
 
 	// have == false (bot, engine without the API, record not this slot's) leaves
 	// no record for the cmd, never the previous cmd's.
-	void stampRewind(bool have, unsigned int flags, float depthMs, float wantMs)
+	// frameGapUs < 0 is "no frame gap" (an engine with the record but not the gap API).
+	void stampRewind(bool have, unsigned int flags, float depthMs, float wantMs, float frameGapUs)
 	{
 		if (!have || cmdSeq == 0)
 		{
@@ -402,6 +406,7 @@ struct KTPShotGeom
 		rwFlags = (int)(flags & 0x7fu);
 		rwDepthMs = clampMs(depthMs);
 		rwWantMs = clampMs(wantMs);
+		rwFrameGapUs = (frameGapUs < 0.0f) ? -1 : clampUs(frameGapUs);
 	}
 
 	// Keyed on the CMD, not on the target stash. A shot that hit nobody stamps no
@@ -424,7 +429,7 @@ struct KTPShotGeom
 	}
 
 	// Destructive, cmd-paired: true only for the calling cmd's own record.
-	bool readRewind(int out[3])
+	bool readRewind(int out[4])
 	{
 		if (rwSeq == 0 || rwSeq != cmdSeq)
 		{
@@ -434,6 +439,7 @@ struct KTPShotGeom
 		out[0] = rwFlags;
 		out[1] = rwDepthMs;
 		out[2] = rwWantMs;
+		out[3] = rwFrameGapUs;
 		rwSeq = 0;
 		return true;
 	}
@@ -481,6 +487,14 @@ struct KTPShotGeom
 		return (int)(ms + 0.5f);
 	}
 
+	// A second of frame gap is a hitch, not a frame; the clamp keeps the wire bound at 6 digits.
+	static int clampUs(float us)
+	{
+		if (!(us > 0.0f)) return 0;
+		if (us >= 999999.0f) return 999999;
+		return (int)(us + 0.5f);
+	}
+
 	void reset()
 	{
 		cmdSeq = 0;
@@ -493,7 +507,7 @@ struct KTPShotGeom
 		prevTime = 0.0;
 		prevDir[0] = prevDir[1] = prevDir[2] = 0.0f;
 		rwSeq = 0;
-		rwFlags = rwDepthMs = rwWantMs = -1;
+		rwFlags = rwDepthMs = rwWantMs = rwFrameGapUs = -1;
 		// Cleared here and NOT in resetTarget(): the ray is target-independent by
 		// construction, so a target stash being reset must not take with it the one
 		// record a shot with no target has. cmdSeq is what keeps a stale ray

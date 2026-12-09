@@ -22,7 +22,7 @@ static KTPShotGeom Fresh()
 
 int main()
 {
-    int out[3];
+    int out[4];
 
     // ---------------- pairing ----------------
     {
@@ -31,20 +31,21 @@ int main()
         CHECK(sg.tgtHitgroup == -1, "reset leaves hitgroup at the sentinel");
         CHECK(!sg.readRewind(out), "a fresh stash reads nothing");
 
-        sg.stampRewind(true, 0x7u, 300.0f, 412.0f);
+        sg.stampRewind(true, 0x7u, 300.0f, 412.0f, -1.0f);
         CHECK(sg.rwSeq == 0, "cmdSeq 0 (no cmd has run) stamps nothing");
 
         sg.cmdSeq = 5;
-        sg.stampRewind(true, 0x7u, 300.0f, 412.0f);
+        sg.stampRewind(true, 0x7u, 300.0f, 412.0f, -1.0f);
         CHECK(sg.readRewind(out), "the fire cmd reads its own record");
-        CHECK(out[0] == 7 && out[1] == 300 && out[2] == 412, "values as stamped");
+        CHECK(out[0] == 7 && out[1] == 300 && out[2] == 412 && out[3] == -1,
+            "values as stamped; a negative gap reads as -1 (no gap API)");
         CHECK(!sg.readRewind(out), "the read is destructive");
     }
     {
         // Read one cmd late: the next packet's rewind must not be attributed.
         KTPShotGeom sg = Fresh();
         sg.cmdSeq = 5;
-        sg.stampRewind(true, 0x3u, 120.0f, 120.0f);
+        sg.stampRewind(true, 0x3u, 120.0f, 120.0f, -1.0f);
         sg.cmdSeq = 6;
         CHECK(!sg.readRewind(out), "a stale cmd's record is refused");
         sg.cmdSeq = 5;
@@ -54,16 +55,16 @@ int main()
         // A cmd with no record (bot, old engine) must not inherit the previous cmd's.
         KTPShotGeom sg = Fresh();
         sg.cmdSeq = 5;
-        sg.stampRewind(true, 0x3u, 120.0f, 120.0f);
+        sg.stampRewind(true, 0x3u, 120.0f, 120.0f, -1.0f);
         sg.cmdSeq = 6;
-        sg.stampRewind(false, 0x3u, 120.0f, 120.0f);
+        sg.stampRewind(false, 0x3u, 120.0f, 120.0f, -1.0f);
         CHECK(!sg.readRewind(out), "no record for this cmd reads as none");
     }
     {
         // A not-attempted packet is still a record: flags 0, depth/want 0.
         KTPShotGeom sg = Fresh();
         sg.cmdSeq = 9;
-        sg.stampRewind(true, 0u, 0.0f, 0.0f);
+        sg.stampRewind(true, 0u, 0.0f, 0.0f, -1.0f);
         CHECK(sg.readRewind(out) && out[0] == 0 && out[1] == 0 && out[2] == 0,
             "flags 0 is a real record, not an absent one");
     }
@@ -78,8 +79,24 @@ int main()
     {
         KTPShotGeom sg = Fresh();
         sg.cmdSeq = 3;
-        sg.stampRewind(true, 0xffu, 0.0f, 0.0f);
+        sg.stampRewind(true, 0xffu, 0.0f, 0.0f, -1.0f);
         CHECK(sg.readRewind(out) && out[0] == 0x7f, "flags masked to seven bits");
+    }
+    {
+        // The frame gap rides the same record and is consumed with it.
+        KTPShotGeom sg = Fresh();
+        sg.cmdSeq = 4;
+        sg.stampRewind(true, 0x1u, 50.0f, 50.0f, 1234.4f);
+        CHECK(sg.readRewind(out) && out[3] == 1234, "the frame gap is stamped in us");
+        sg.cmdSeq = 5;
+        sg.stampRewind(true, 0x1u, 50.0f, 50.0f, 0.0f);
+        CHECK(sg.readRewind(out) && out[3] == 0, "a zero gap is a real 0, not absent");
+        sg.cmdSeq = 6;
+        sg.stampRewind(true, 0x1u, 50.0f, 50.0f, 5.0e6f);
+        CHECK(sg.readRewind(out) && out[3] == 999999, "the gap holds its wire bound");
+        sg.cmdSeq = 7;
+        sg.stampRewind(true, 0x1u, 50.0f, 50.0f, NAN);
+        CHECK(sg.readRewind(out) && out[3] == 0, "a NaN gap clamps to 0");
     }
     CHECK(KTPShotGeom::clampHitgroup(0) == 0, "hitgroup 0 (generic) is real");
     CHECK(KTPShotGeom::clampHitgroup(7) == 7, "a limb hitgroup passes");

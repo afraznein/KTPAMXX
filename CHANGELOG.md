@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - stats_logging 1.40.0: per-shot `frame_gap` from the engine's `ktp_rewind_frame_v1`
+
+The shot line appends `(frame_gap "%d")`: `realtime - oldrealtime` of the server frame that ran
+the shot's packet, in microseconds, 0-999999, `-1` when there is no rewind record or the engine
+lacks the API. It is the late-frame vs clean-frame split for hit share. dodx resolves the new
+named engine API next to `ktp_rewind_v1` and stamps the gap into the rewind stash in the same
+PreThink read. New native `dodx_get_shot_rewind2(id, rw[4])` is `dodx_get_shot_rewind` plus
+`[3]` the gap; `dodx_get_shot_rewind` is unchanged for plugins built against it. Header mirrored
+byte-for-byte; adding it to header-drift's loop needs a
+workflow-scoped push and is left to a follow-up. The daemon reads the property by name
+and stores NULL when it is absent, so `KSC_SCHEMA_CONTRACT` stays 26. **Ordering:** the new plugin
+needs a dodx with `dodx_get_shot_rewind2`, or it fails to load; ship the module no later than the
+plugin. The worst-case shot line is now 946 B against the 960 B ring.
+
 ### Added - tools: `tools/amxx-inspect/`, read-only dumpers for compiled `.amxx` plugins
 
 Three standard-library scripts that list a plugin's natives, its version- and sha-shaped strings, and the natives and publics two builds do not share. They lived only on one workstation; nothing in the build or the shipped plugins uses them.
