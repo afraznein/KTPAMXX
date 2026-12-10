@@ -111,6 +111,15 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_map_state_clear_order.py
 
+      # Selftest first. A quit's teardown frame is not reachable from Tier-2 on demand.
+      - name: Prove the shutdown pdata guard checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_shutdown_pdata_guard.py --selftest
+
+      - name: Test no plugin code reads freed entity data after a quit
+        working-directory: KTPAMXX
+        run: python3 scripts/test_shutdown_pdata_guard.py
+
       - name: Prove the AMBuild pin report checks discriminate
         working-directory: KTPAMXX
         run: python3 scripts/test_check_ambuild_pin.py --selftest

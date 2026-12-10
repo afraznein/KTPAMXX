@@ -1317,6 +1317,12 @@ void SV_Frame_RH(IRehldsHook_SV_Frame *chain)
 		return;
 	}
 
+	// A console quit runs Host_ShutdownServer inside this frame's Cbuf_Execute, and the
+	// engine still calls SV_Frame afterwards: entity private data is freed by then.
+	// Metamod never reaches StartFrame on an inactive server, so neither do we.
+	if (RehldsData && !RehldsData->IsActive())
+		return;
+
 	// Reached only when the flag is clear, so the latch reference is dead.
 	g_mapChangeLatchedAt = 0.0f;
 
