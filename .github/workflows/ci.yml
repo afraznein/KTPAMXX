@@ -23,6 +23,12 @@ on:
   pull_request:
     branches: [master, main]
 
+# A newer push to the same pull request supersedes the run in flight. Pushes to
+# main are never cancelled: each one is a commit that shipped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-linux:
     # Pinned to 22.04 (GLIBC 2.35) on purpose. Production is 24.04 (GLIBC 2.39),
