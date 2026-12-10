@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - core: tasks no longer run in the frame after a console `quit`
+
+`quit` runs `Host_ShutdownServer` from `Cbuf_Execute`, which frees every entity's private data,
+and the same host frame then still calls `SV_Frame`. `SV_Frame_RH` ran plugin tasks, frame
+callbacks and pending putinserver forwards there, so a task due in that frame read freed game
+data. Chicago 27017 crashed this way at the 2026-12-10 nightly: `quit` landed a few hundred ms
+after a map change, a 0.1 s `KTPAdminAudit` task logged after `Server shutdown`, and the next
+plugin call into `dodx_area_get_data` dereferenced a NULL capture-area pdata. `SV_Frame_RH` now
+returns after the engine's own frame when the server is no longer active. Metamod never reaches
+`StartFrame` on an inactive server, so this is parity, not a new behaviour. Unrelated to the
+#202 clear-order change: a console `quit` never reaches `SV_InactivateClients`.
+
+### Fixed - dodx: CP and capture-area natives return 0 when the entity's private data is gone
+
+`dodx_area_get_data` and `dodx_area_set_data` read `pvPrivateData` with no check, and the CP
+natives checked only for a NULL edict. Nothing clears the CP cache on a console `quit`, and on a
+console `map` `plugin_end` runs after `Host_ShutdownServer` freed every entity's pdata, so
+`stats_logging`'s `plugin_end` closing an open objective attempt reads `CA_timetocap` from a freed
+area. Every pdata read in `NCP.cpp` and `CObjective::UpdateOwner` now goes through
+`PDATA_USABLE` (edict set, not free, pdata set); the area natives return 0 for every key, including
+`CA_edict`, which is the plugin's test for it, and log one line per process instead of raising a
+native error. `scripts/test_shutdown_pdata_guard.py` holds both fixes, with a `--selftest` of
+seven mutations.
+
 ### Added - stats_logging 1.40.0: per-shot `frame_gap` from the engine's `ktp_rewind_frame_v1`
 
 The shot line appends `(frame_gap "%d")`: `realtime - oldrealtime` of the server frame that ran

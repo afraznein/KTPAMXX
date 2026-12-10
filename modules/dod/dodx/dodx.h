@@ -348,6 +348,13 @@ struct pd_dca {
 
 #define GET_CA_PD( x ) (*(pd_dca*)x->pvPrivateData)
 
+// Host_ShutdownServer frees every entity's private data while the CP cache still
+// points at the edicts, and nothing clears that cache on a direct quit.
+inline bool PDATA_USABLE(const edict_t *pEdict)
+{
+	return pEdict && !pEdict->free && pEdict->pvPrivateData;
+}
+
 // Control point info struct
 typedef struct objinfo_s {
 	// initobj

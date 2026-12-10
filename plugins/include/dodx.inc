@@ -933,7 +933,9 @@ native dodx_objectives_reinit(player = 0);
  * @param key       CA_VALUE key to query
  * @param szvalue   Buffer for string values
  * @param len       Buffer length for string values
- * @return          Integer value for int keys, 1 for string keys, 0 if no area
+ * @return          Integer value for int keys, 1 for string keys, 0 if no area.
+ *                  Also 0 for every key once the area entity is gone (its game
+ *                  data is freed at shutdown); CA_edict == 0 is the test for it.
  */
 native dodx_area_get_data(index, CA_VALUE:key, szvalue[] = "", len = 0);
 

@@ -16,6 +16,17 @@
 #include "amxxmodule.h"
 #include "dodx.h"
 
+// Not MF_LogError: that raises a native error and aborts the calling public, and
+// a plugin polling a dead entity would repeat the line every call.
+static void LogDeadPdataOnce(const char *native, int index)
+{
+	static bool s_logged = false;
+	if (s_logged)
+		return;
+	s_logged = true;
+	MF_Log("[DODX] %s: CP %d entity has no private data (freed at shutdown?); returning 0", native, index);
+}
+
 // dodx_objectives_get_num()
 static cell AMX_NATIVE_CALL dodx_objectives_get_num(AMX *amx, cell *params)
 {
@@ -61,31 +72,31 @@ static cell AMX_NATIVE_CALL dodx_objective_get_data(AMX *amx, cell *params)
 		case CP_origin_y:
 			return (int)mObjects.obj[index].origin_y;
 		case CP_can_touch:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).can_touch;
 		case CP_pointvalue:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).pointvalue;
 		case CP_points_for_cap:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).points_for_player;
 		case CP_team_points:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).points_for_team;
 		case CP_model_body_neutral:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).model_body_neutral;
 		case CP_model_body_allies:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).model_body_allies;
 		case CP_model_body_axis:
-			if (!mObjects.obj[index].pEdict || FNullEnt(mObjects.obj[index].pEdict))
+			if (!PDATA_USABLE(mObjects.obj[index].pEdict) || FNullEnt(mObjects.obj[index].pEdict))
 				return 0;
 			return GET_CP_PD(mObjects.obj[index].pEdict).model_body_axis;
 
@@ -95,7 +106,7 @@ static cell AMX_NATIVE_CALL dodx_objective_get_data(AMX *amx, cell *params)
 				MF_SetAmxString(amx, params[3], STRING(mObjects.obj[index].pEdict->v.netname), len);
 			return 1;
 		case CP_cap_message:
-			if (len && mObjects.obj[index].pEdict && !FNullEnt(mObjects.obj[index].pEdict))
+			if (len && PDATA_USABLE(mObjects.obj[index].pEdict) && !FNullEnt(mObjects.obj[index].pEdict))
 				MF_SetAmxString(amx, params[3], GET_CP_PD(mObjects.obj[index].pEdict).cap_message, len);
 			return 1;
 		case CP_reset_capsound:
@@ -115,15 +126,15 @@ static cell AMX_NATIVE_CALL dodx_objective_get_data(AMX *amx, cell *params)
 				MF_SetAmxString(amx, params[3], STRING(mObjects.obj[index].pEdict->v.targetname), len);
 			return 1;
 		case CP_model_neutral:
-			if (len && mObjects.obj[index].pEdict && !FNullEnt(mObjects.obj[index].pEdict))
+			if (len && PDATA_USABLE(mObjects.obj[index].pEdict) && !FNullEnt(mObjects.obj[index].pEdict))
 				MF_SetAmxString(amx, params[3], GET_CP_PD(mObjects.obj[index].pEdict).model_neutral, len);
 			return 1;
 		case CP_model_allies:
-			if (len && mObjects.obj[index].pEdict && !FNullEnt(mObjects.obj[index].pEdict))
+			if (len && PDATA_USABLE(mObjects.obj[index].pEdict) && !FNullEnt(mObjects.obj[index].pEdict))
 				MF_SetAmxString(amx, params[3], GET_CP_PD(mObjects.obj[index].pEdict).model_allies, len);
 			return 1;
 		case CP_model_axis:
-			if (len && mObjects.obj[index].pEdict && !FNullEnt(mObjects.obj[index].pEdict))
+			if (len && PDATA_USABLE(mObjects.obj[index].pEdict) && !FNullEnt(mObjects.obj[index].pEdict))
 				MF_SetAmxString(amx, params[3], GET_CP_PD(mObjects.obj[index].pEdict).model_axis, len);
 			return 1;
 
@@ -147,6 +158,11 @@ static cell AMX_NATIVE_CALL dodx_objective_set_data(AMX *amx, cell *params)
 	if (!pent || FNullEnt(pent))
 	{
 		MF_LogError(amx, AMX_ERR_NATIVE, "CP %d has invalid entity", index);
+		return 0;
+	}
+	if (!PDATA_USABLE(pent))
+	{
+		LogDeadPdataOnce("dodx_objective_set_data", index);
 		return 0;
 	}
 
@@ -278,6 +294,15 @@ static cell AMX_NATIVE_CALL dodx_area_get_data(AMX *amx, cell *params)
 
 	GET_CAPTURE_AREA(index)
 
+	// CA_edict reports 0 here too, so a plugin has one key to test the area with.
+	if (!PDATA_USABLE(mObjects.obj[index].pAreaEdict))
+	{
+		LogDeadPdataOnce("dodx_area_get_data", index);
+		if (len > 0 && (key == CA_target || key == CA_sprite))
+			MF_SetAmxString(amx, params[3], "", len);
+		return 0;
+	}
+
 	switch (key)
 	{
 		case CA_edict:
@@ -337,6 +362,12 @@ static cell AMX_NATIVE_CALL dodx_area_set_data(AMX *amx, cell *params)
 	CA_VALUE key = (CA_VALUE)params[2];
 
 	GET_CAPTURE_AREA(index)
+
+	if (!PDATA_USABLE(mObjects.obj[index].pAreaEdict))
+	{
+		LogDeadPdataOnce("dodx_area_set_data", index);
+		return 0;
+	}
 
 	switch (key)
 	{

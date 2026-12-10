@@ -717,7 +717,7 @@ void CObjective::UpdateOwner(int index, int team)
 {
 	if (index < 0 || index >= count)
 		return;
-	if (!obj[index].pEdict || FNullEnt(obj[index].pEdict))
+	if (!PDATA_USABLE(obj[index].pEdict) || FNullEnt(obj[index].pEdict))
 		return;
 
 	obj[index].owner = team;
