@@ -29,15 +29,41 @@ public:
 
 	static bool validSlot(int victim) { return victim >= 1 && victim < kSlots; }
 
-	// DoD's DeathMsg weapon is a BYTE id, not a logname string, and the core hands a
-	// byte to a module handler as a pointer to an int. The ids are weaponData indices;
-	// anything outside the stock table is 0, DODX's unresolved slot.
-	static int deathMsgWeapon(const void *param, int stockWeapons)
+	// DeathMsg's weapon BYTE (handed over as a pointer to an int) is the weaponData index
+	// only below 32; DeathNotice numbers the variants it renames in its own order from 32.
+	// Both butts share one id, so the killer's weapon picks between them.
+	enum { kDeathMsgVariantBase = 32 };
+
+	static int deathMsgWeapon(const void *param, int stockWeapons, int killerWeapon)
 	{
 		if (!param)
 			return 0;
 		int id = *(const int *)param;
-		return (id > 0 && id < stockWeapons) ? id : 0;
+		if (id > 0 && id < kDeathMsgVariantBase)
+			return id < stockWeapons ? id : 0;
+
+		// Read out of DeathNotice in dod_i386.so md5 4f4727b2..., indexed from 32.
+		static const int variant[] = {
+			40, // 32 mortar
+			0,  // 33 not sent
+			0,  // 34 not sent
+			32, // 35 scoped_fg42
+			33, // 36 fcarbine
+			34, // 37 bayonet
+			35, // 38 scoped_enfield
+			36, // 39 mills_bomb
+			37, // 40 brit_knife
+			0,  // 41 not sent
+			-1, // 42 garandbutt or k43butt
+			39, // 43 enf_bayonet
+		};
+		int n = (int)(sizeof(variant) / sizeof(variant[0]));
+		if (id < kDeathMsgVariantBase || id >= kDeathMsgVariantBase + n)
+			return 0;
+		int w = variant[id - kDeathMsgVariantBase];
+		if (w < 0)
+			w = (killerWeapon == 24 || killerWeapon == 41) ? 41 : 38;
+		return w < stockWeapons ? w : 0;
 	}
 
 	bool holding(int victim) const { return validSlot(victim) && slot[victim].active; }
