@@ -420,6 +420,19 @@ jobs:
           fi
           echo 'string-decode negative control failed as required'
 
+      # The byte-as-index decode that followed it: right below 32, wrong for every variant
+      # DeathNotice renames, so a bayonet kill (byte 37) went out as brit_knife.
+      - name: Prove the DeathMsg variant decode discriminates
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DNEGATIVE_CONTROL_IDENTITY_DECODE             -Imodules/dod/dodx -o /tmp/test_kill_hold_idneg scripts/test_kill_hold.cpp
+          if /tmp/test_kill_hold_idneg; then
+            echo 'FAIL: the identity-decode negative control PASSED, so this gate asserts nothing'
+            exit 1
+          fi
+          echo 'identity-decode negative control failed as required'
+
       - name: Test the Damage-hook kill hold
         working-directory: KTPAMXX
         run: |

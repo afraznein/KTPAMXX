@@ -815,7 +815,7 @@ void Client_PStatus(void* mValue)
 }
 
 // KTP: DeathMsg user message handler.
-// Format: BYTE killer_index, BYTE victim_index, BYTE weapon id (a weaponData index).
+// Format: BYTE killer_index, BYTE victim_index, BYTE weapon id (see KTPKillHold::deathMsgWeapon).
 // DeathMsg fires for every death — including suicides via "kill" console,
 // world deaths (fall, drown, kill triggers) where no Damage message is sent.
 // A kill the Damage hook is holding is reported here with this message's weapon;
@@ -844,12 +844,13 @@ void Client_DeathMsg(void* mValue)
 
 		float now = gpGlobals->time;
 
-		int weapon = KTPKillHold::deathMsgWeapon(mValue, DODMAX_WEAPONS - DODMAX_CUSTOMWPNS);
-
 		// killer 0 (world) is left as-is; the SMA already remaps killer<1 to victim
 		// to mark it as a suicide.
 		if (killerIdx < 0) killerIdx = 0;
 		if (killerIdx > maxClients) killerIdx = 0;
+
+		int killerWeapon = (killerIdx >= 1) ? GET_PLAYER_POINTER_I(killerIdx)->current : 0;
+		int weapon = KTPKillHold::deathMsgWeapon(mValue, DODMAX_WEAPONS - DODMAX_CUSTOMWPNS, killerWeapon);
 
 		// The Damage hook got here first and is holding its report for this name.
 		KTPHeldKill held;

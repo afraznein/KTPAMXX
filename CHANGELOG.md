@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - dodx: DeathMsg's renamed-weapon ids are translated, so a bayonet kill is not a brit_knife
+
+The DeathMsg byte is the weapon's own id, and its weaponData index, only below 32.
+`CDoDTeamPlay::DeathNotice` (fleet `dod_i386.so` md5 `4f4727b2…`) renames some kills before it
+logs them and writes those with ids of its own, in a different order from `weaponData`:
+mortar 32, scoped_fg42 35, fcarbine 36, bayonet 37, scoped_enfield 38, mills_bomb 39,
+brit_knife 40, both butts 42, enf_bayonet 43. The byte-id fix above took every byte under 42
+as a `weaponData` index, so each of those resolved to a neighbour: bayonet to `brit_knife`,
+scoped_enfield to `garandbutt`, mills_bomb to `enf_bayonet`, brit_knife to `mortar`,
+fcarbine to `mills_bomb`, scoped_fg42 to `scoped_enfield`, mortar to `scoped_fg42`. The
+butts (42) and enf_bayonet (43) fell outside the table and kept the held read. Lane B run
+`49989218375` caught the bayonet one: an Axis kar bayonet kill logged `bayonet` by the engine
+and `brit_knife` on the frag-context marker, so the daemon could not join them.
+
+`KTPKillHold::deathMsgWeapon` now maps 32 and up back to the weaponData index by name. The
+two butts share 42, so the killer's CurWeapon picks: a k43 (or k43butt) is `k43butt`,
+anything else `garandbutt`. 33, 34, 41 and anything past 43 are never sent and stay 0.
+
+What moves for a consumer: `client_death`, `weaponstats` kill counts and the frag-context
+weapon now carry the engine's name for those nine variants on both the held-kill and the
+DeathMsg-first paths. Only British, para, scoped, bayonet, butt and mortar kills change. No
+wire field, schema ordinal, native, forward signature or migration moves.
+
+`scripts/test_kill_hold.cpp` feeds the real bytes for every variant and adds the Lane B
+bayonet pair. A third negative control, `-DNEGATIVE_CONTROL_IDENTITY_DECODE`, restores the
+byte-as-index decode and fails on it; ci.yml runs it. The harness's garbage fill is now an odd
+byte, because GCC 13 at `-O1` and up read the old `0x5a` bool as false in one inlined test and
+true in another, failing a check on `main` that GCC 9 in CI passes.
+
 ### Fixed - core: tasks no longer run in the frame after a console `quit`
 
 `quit` runs `Host_ShutdownServer` from `Cbuf_Execute`, which frees every entity's private data,
