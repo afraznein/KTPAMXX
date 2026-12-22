@@ -289,7 +289,7 @@ struct KTPShotGeom
 	// fire cmd's, by the same ordering the other stashes rely on; read later it
 	// would be the next packet's.
 	unsigned int rwSeq;    // cmd this record belongs to; 0 = none/consumed
-	int rwFlags;           // ktp_rewind flag bits, 7 of them
+	int rwFlags;           // ktp_rewind flag bits, 0-255
 	int rwDepthMs;         // 0-9999
 	int rwWantMs;          // 0-9999
 	// realtime - oldrealtime of the server frame that ran this packet (engine
@@ -403,7 +403,7 @@ struct KTPShotGeom
 			return;
 		}
 		rwSeq = cmdSeq;
-		rwFlags = (int)(flags & 0x7fu);
+		rwFlags = (int)(flags & 0xffu);
 		rwDepthMs = clampMs(depthMs);
 		rwWantMs = clampMs(wantMs);
 		rwFrameGapUs = (frameGapUs < 0.0f) ? -1 : clampUs(frameGapUs);

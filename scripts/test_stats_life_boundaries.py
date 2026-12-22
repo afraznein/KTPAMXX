@@ -1328,7 +1328,7 @@ def test_shot_wire_line_fits_shot_buffer() -> None:
         "shooter_speed": "9999",         # 0-9999 clamp (both bounds)
         "shooter_stamina": "-9999",      # +/-9999 clamp
         "hitgroup": "99",                # KTPShotGeom::clampHitgroup, -1 or 0-99
-        "rw_flags": "127",               # stampRewind masks to 7 bits; -1 when none
+        "rw_flags": "255",               # stampRewind masks to 8 bits; -1 when none
         "rw_depth": "9999",              # KTPShotGeom::clampMs, 0-9999; -1 when none
         "rw_want": "9999",               # same clamp
         "tgt_shift": "9999",             # clampMs on units, 0-9999; -1 when none
