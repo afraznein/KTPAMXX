@@ -460,6 +460,26 @@ jobs:
           ${{ matrix.cxx }} -m32 -O2 -std=gnu++14             -Imodules/dod/dodx -o /tmp/test_cur_weapon scripts/test_cur_weapon.cpp
           /tmp/test_cur_weapon
 
+      # dod_client_weaponpickup across a stats pause. The negative control leaves the
+      # weapon baseline behind while paused, so a freeze respawn reads as a pickup.
+      - name: Prove the weapon-diff test discriminates
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DNEGATIVE_CONTROL -Imodules/dod/dodx -o /tmp/test_weapon_diff_neg scripts/test_weapon_diff.cpp
+          if /tmp/test_weapon_diff_neg; then
+            echo 'FAIL: the negative control PASSED, so this gate asserts nothing'
+            exit 1
+          fi
+          echo 'negative control failed as required'
+
+      - name: Test weapon pickups across a stats pause
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -Imodules/dod/dodx -o /tmp/test_weapon_diff scripts/test_weapon_diff.cpp
+          /tmp/test_weapon_diff
+
       - name: Install AMBuild
         run: |
           python3 -m pip install --upgrade pip setuptools wheel

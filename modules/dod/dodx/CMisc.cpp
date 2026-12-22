@@ -15,6 +15,7 @@
 #include "amxxmodule.h"
 #include "CMisc.h"
 #include "dodx.h"
+#include "KTPWeaponDiff.h"
 
 // *****************************************************
 // class CPlayer
@@ -475,16 +476,13 @@ void CPlayer::PreThink()
 	if(oldstamina > pEdict->v.fuser4 && iFStaminaForward != -1)
 		MF_ExecuteForward(iFStaminaForward, index, ((int)pEdict->v.fuser4));
 
-	if(wpns_bitfield != pEdict->v.weapons)
-		WeaponsCheck(pEdict->v.weapons & ~(1<<31));
+	WeaponsCheck(true);
 
 	// Set the old variables for 
 	oldprone = pEdict->v.iuser3;
 	oldteam = pEdict->v.team;
 	oldclass = pEdict->v.playerclass;
 	oldstamina = pEdict->v.fuser4;
-
-	wpns_bitfield = pEdict->v.weapons & ~(1<<31);
 
 	// Don't add button-based shot detection here. The CurWeapon handler
 	// (usermsg.cpp) tracks shots via clip decrement and is authoritative in both
@@ -539,32 +537,15 @@ void CPlayer::ScopingCheck()
 		MF_ExecuteForward(iFScopeForward, index, (int)is_scoped);
 }
 
-void CPlayer::WeaponsCheck(int weapons)
+void CPlayer::WeaponsCheck(bool live)
 {
-	if(wpns_bitfield == 0)
-		return;
-
 	// KTP: Safety check - pEdict must be valid before any access
 	if (!pEdict || pEdict->free)
 		return;
 
-	if(pEdict->v.weapons == 0)
-		return;
-
-	// KTP: XOR to find only changed weapon bits, then iterate only those.
-	// Reduces from 42 iterations to ~2-3 on average (typical weapon pickup/drop).
-	// Grenade slots (13, 14, 15, 16, 36) are masked out.
-	static const int GRENADE_MASK = (1<<13) | (1<<14) | (1<<15) | (1<<16);
-	// Note: bit 36 is beyond 32-bit int range, so it's never set in the bitfield
-
-	int changed = (wpns_bitfield ^ weapons) & ~GRENADE_MASK;
-	while (changed)
-	{
-		int i = __builtin_ctz(changed);  // Index of lowest set bit
-		changed &= changed - 1;         // Clear lowest set bit
-		if (i >= 1 && i < DODMAX_WEAPONS)
-			MF_ExecuteForward(iFWpnPickupForward, index, i, ((weapons & (1 << i)) ? 1 : 0));
-	}
+	KTPFollowWeapons(wpns_bitfield, pEdict->v.weapons, live, [this](int weapon, int value) {
+		MF_ExecuteForward(iFWpnPickupForward, index, weapon, value);
+	});
 }
 
 // *****************************************************

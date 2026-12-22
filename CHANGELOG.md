@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - dodx: a new gun after a round restart is no longer reported as a pickup
+
+`dod_client_weaponpickup` is a diff of `pev->weapons` taken in the PreThink hook, and the hook
+returned before the diff while stats were paused. KTPMatchHandler pauses stats for every round
+freeze, and a restart strips and respawns everyone inside it, so the first live usercmd compared
+the new loadout with the last round's. A player whose gun had changed got a pickup of the new gun
+and a drop of the old one, at spawn. A player back on the same gun got nothing.
+
+`stats_logging` believed both. The pickup found no gun on the ground, so the player's own gun was
+held as nobody's and a kill on them with it logged no `own_weapon_kill`. The drop put a gun on the
+ground that did not exist, with the player as its first owner, so a teammate handed that type at the
+same spawn could inherit the stamp and the player could later be logged as killed with a gun their
+class never carried.
+
+The baseline now follows every usercmd and only the report waits for stats (`KTPWeaponDiff.h`), the
+same rule `KTPApplyCurWeapon` uses. Pickups and drops in live play are unchanged, including in the
+first usercmds after round-live. A pickup or drop made while stats are paused is no longer reported
+late, at round-live. No forward signature, native, wire field or plugin moves.
+
+`scripts/test_weapon_diff.cpp` drives a restart onto a different gun, and its negative control
+restores the early return.
+
 ### Fixed - dodx: DeathMsg's renamed-weapon ids are translated, so a bayonet kill is not a brit_knife
 
 The DeathMsg byte is the weapon's own id, and its weaponData index, only below 32.
