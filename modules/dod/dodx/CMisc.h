@@ -168,7 +168,7 @@ class CPlayer
 		void PreThink();
 		void Scoping(int);
 		void ScopingCheck();
-		void WeaponsCheck(int);
+		void WeaponsCheck(bool live);
 
 		inline bool IsBot()
 		{

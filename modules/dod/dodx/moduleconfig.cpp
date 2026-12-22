@@ -689,7 +689,10 @@ void PlayerPreThink_Post(edict_t *pEntity)
 	DODX_SendPendingScore(pPlayer);
 
 	if ( !isModuleActive() )
+	{
+		pPlayer->WeaponsCheck(false);
 		RETURN_META(MRES_IGNORED);
+	}
 
 	// Zors
 	pPlayer->PreThink();
@@ -2482,9 +2485,13 @@ static void DODX_OnPlayerPreThink(IVoidHookChain<edict_t *, float> *chain, edict
 
 	DODX_SendPendingScore(pPlayer);
 
-	// Stats tracking — skip if module is paused (round-freeze, dodstats_pause cvar)
+	// Stats tracking — skip if module is paused (round-freeze, dodstats_pause cvar).
+	// The weapon baseline still follows, or a freeze respawn reads as a pickup at round-live.
 	if (!isModuleActive())
+	{
+		pPlayer->WeaponsCheck(false);
 		return;
+	}
 
 	pPlayer->PreThink();
 
