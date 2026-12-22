@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed - dodx: a new gun after a round restart is no longer reported as a pickup
+### Fixed - dodx: a new gun handed out during a stats pause is no longer reported as a pickup
 
 `dod_client_weaponpickup` is a diff of `pev->weapons` taken in the PreThink hook, and the hook
 returned before the diff while stats were paused. KTPMatchHandler pauses stats for every round
@@ -23,11 +23,17 @@ class never carried.
 
 The baseline now follows every usercmd and only the report waits for stats (`KTPWeaponDiff.h`), the
 same rule `KTPApplyCurWeapon` uses. Pickups and drops in live play are unchanged, including in the
-first usercmds after round-live. A pickup or drop made while stats are paused is no longer reported
-late, at round-live. No forward signature, native, wire field or plugin moves.
+first usercmds after round-live. No forward signature, native, wire field or plugin moves.
+
+Two limits. The pause runs on for about 4 s after the respawn, until RoundState 1, and a real
+pickup or drop in that window is now not reported at all; before, it was reported late, at
+round-live. And a restart while stats are not paused (warmup, or no match running) still reports
+the false pair: `SpawnThink` strips and re-equips inside one think, so the diff never sees an empty
+set.
 
 `scripts/test_weapon_diff.cpp` drives a restart onto a different gun, and its negative control
-restores the early return.
+restores the early return. `scripts/test_weapon_baseline_in_pause.py` checks that both PreThink
+paths follow the weapons before the paused branch returns.
 
 ### Fixed - dodx: DeathMsg's renamed-weapon ids are translated, so a bayonet kill is not a brit_knife
 

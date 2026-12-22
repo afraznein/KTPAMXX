@@ -462,6 +462,14 @@ jobs:
 
       # dod_client_weaponpickup across a stats pause. The negative control leaves the
       # weapon baseline behind while paused, so a freeze respawn reads as a pickup.
+      - name: Prove the paused-baseline checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_weapon_baseline_in_pause.py --selftest
+
+      - name: Test a paused usercmd still moves the weapon baseline
+        working-directory: KTPAMXX
+        run: python3 scripts/test_weapon_baseline_in_pause.py
+
       - name: Prove the weapon-diff test discriminates
         working-directory: KTPAMXX
         run: |
