@@ -182,8 +182,8 @@ def mutations():
     yield "ext call moved behind the gate", move_ext_call_behind_gate(MODULECONFIG), USERMSG, CMISC
     yield "ext call dropped", drop_ext_call(MODULECONFIG), USERMSG, CMISC
     yield "metamod call moved behind the gate", MODULECONFIG.replace(
-        "\tDODX_SendPendingScore(pPlayer);\n\n\tif ( !isModuleActive() )\n\t\tRETURN_META(MRES_IGNORED);",
-        "\tif ( !isModuleActive() )\n\t\tRETURN_META(MRES_IGNORED);\n\n\tDODX_SendPendingScore(pPlayer);", 1
+        "\tDODX_SendPendingScore(pPlayer);\n\n\tif ( !isModuleActive() )\n\t{\n\t\tpPlayer->WeaponsCheck(false);\n\t\tRETURN_META(MRES_IGNORED);\n\t}",
+        "\tif ( !isModuleActive() )\n\t{\n\t\tpPlayer->WeaponsCheck(false);\n\t\tRETURN_META(MRES_IGNORED);\n\t}\n\n\tDODX_SendPendingScore(pPlayer);", 1
     ), USERMSG, CMISC
     yield "helper consults the pause", MODULECONFIG.replace(
         "\tif (!pPlayer->sendScore || pPlayer->sendScore >= gpGlobals->time)",
