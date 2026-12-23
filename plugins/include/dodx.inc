@@ -1440,7 +1440,7 @@ native dodx_get_shot_target4(id, weapon, target[23]);
  *      judged against present-time positions), bit2 clamped by sv_maxunlag
  *      (pre-clamp latency >= the ceiling), bit3 raw latency over the 1.5 s hard
  *      cap (so [2] is a floor), bit4 target time pushed to realtime, bit5
- *      sv_unlag_estimator on, bit6 interp capped or floored
+ *      sv_unlag_estimator on, bit6 interp capped or floored, bit7 sv_unlag_percmd on
  *  [1] depth, ms, realtime - target time after the clamp, 0-9999
  *  [2] want, ms, the same on the pre-clamp latency, 0-9999; equals [1] unless
  *      bit2 is set

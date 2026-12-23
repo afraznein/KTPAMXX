@@ -79,8 +79,14 @@ int main()
     {
         KTPShotGeom sg = Fresh();
         sg.cmdSeq = 3;
-        sg.stampRewind(true, 0xffu, 0.0f, 0.0f, -1.0f);
-        CHECK(sg.readRewind(out) && out[0] == 0x7f, "flags masked to seven bits");
+        sg.stampRewind(true, 0x7fu, 0.0f, 0.0f, -1.0f);
+        CHECK(sg.readRewind(out) && out[0] == 0x7f, "bit 7 stays clear when the engine left it clear");
+        sg.cmdSeq = 4;
+        sg.stampRewind(true, 0x87u, 0.0f, 0.0f, -1.0f);
+        CHECK(sg.readRewind(out) && out[0] == 0x87, "bit 7 (sv_unlag_percmd) reaches the reader");
+        sg.cmdSeq = 5;
+        sg.stampRewind(true, 0x1ffu, 0.0f, 0.0f, -1.0f);
+        CHECK(sg.readRewind(out) && out[0] == 0xff, "flags hold the wire bound the daemon accepts");
     }
     {
         // The frame gap rides the same record and is consumed with it.

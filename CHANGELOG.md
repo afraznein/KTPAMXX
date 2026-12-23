@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - dodx: rewind flag bit 7 reaches the shot row
+
+The engine sets bit 7 (128) of the `ktp_rewind_v1` flags while `sv_unlag_percmd` is on.
+`KTPShotGeom::stampRewind` masked the flags to seven bits, so `rw_flags` never showed it. The mask
+is now eight bits. No native signature, wire field or plugin changes, and with the cvar at its
+default of 0 the shot line is the same as before.
+
+**Deploy order: the stats daemon first, this module second.** A KTPHLStatsX daemon that accepts
+`rw_flags` only up to 127 stores the whole rewind group NULL for a shot that carries bit 7. Leave
+`sv_unlag_percmd` at 0 until both are live.
+
 ### Fixed - dodx: a new gun handed out during a stats pause is no longer reported as a pickup
 
 `dod_client_weaponpickup` is a diff of `pev->weapons` taken in the PreThink hook, and the hook
