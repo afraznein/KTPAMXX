@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - stats_logging 1.41.0: own-weapon kills follow the gun itself, not the nearest one
+
+`own_weapon_kill` worked out whose gun a player had picked up from position: the nearest gun of that
+type dropped within 256 units in the last 300 s. Nothing told it when the game had removed a gun, so
+an older drop of the same type lying nearer, or already gone, gave the picker the wrong owner. A real
+own-weapon kill then logged nothing, and killing the older owner logged one that never happened.
+
+The gun is now followed as an entity. In `dod.so` every drop, the drop key and death alike, goes
+through `CWeaponBox::PackWeapon`, which keeps the `weapon_*` entity and points its owner at the box;
+a pickup runs `CBasePlayerItem::AttachToPlayer` on that same entity. `stats_logging` stamps the first
+owner on the entity index when it first sees the gun in a player's hands, and a kill compares the
+stamp of the gun the killer is holding with the victim. Distance and age no longer matter.
+
+- An entity index can be used again half a second after it is freed, so the stamp is cleared from
+  ReAPI's `RH_ED_Free` hook, which runs before the index is available again. If the hook does not
+  register, the stat turns itself off and says so in the log.
+- A gun whose first holder was never seen (one lying in the map) has no owner and credits nobody.
+- A hand-off during a stats pause, which DODX does not report, is now seen by the zone poll.
+- `owner_drop` and `since_drop_s` keep their meaning. No wire field, schema ordinal or daemon change.
+
+`stats_logging` now reads entities through ReAPI, so it needs the `reapi` module loaded, as
+KTPMatchHandler already does; without it the plugin does not load. No module changes.
+
+`scripts/test_own_weapon_ledger.py` compiles the ledger's Pawn as C++ and runs it against a fake of
+the game's weapon entities, including the positions of a failed Lane B run.
+
 ### Changed - dodx: rewind flag bit 7 reaches the shot row
 
 The engine sets bit 7 (128) of the `ktp_rewind_v1` flags while `sv_unlag_percmd` is on.
