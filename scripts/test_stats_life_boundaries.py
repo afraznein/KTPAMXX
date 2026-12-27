@@ -227,6 +227,18 @@ def test_disconnect_precedes_slot_clear_and_pause_gate() -> None:
     before(disconnected, "ksc_on_disconnect(id)", "if ( is_user_bot(id) || !isDSMActive() )")
 
 
+def test_disconnect_latency_is_read_before_the_reset() -> None:
+    # Resetting first logged every player's average ping as 0.
+    disconnected = function_body(STATS, "public client_disconnected")
+    before(disconnected, "iPingSum = g_pingSum[id], iPingCount = g_pingCount[id]",
+           "g_pingSum[ id ] = g_pingCount[ id ] = 0")
+    before(disconnected, "g_pingSum[ id ] = g_pingCount[ id ] = 0", "is_user_bot(id)")
+    assert "iPing = has_ping ? iPingSum / iPingCount : 0" in disconnected
+    # One line per disconnect at most, and none when no sample was taken.
+    assert disconnected.count('triggered ^"latency^"') == 2
+    assert disconnected.count("if (has_ping)") == 2
+
+
 def test_disconnect_purges_break_queue_by_zeroing() -> None:
     # A queued candidate outlives its killer by up to KSC_BREAK_WINDOW polls,
     # and slots recycle. The purge must ZERO matching killer/victim entries,
@@ -289,8 +301,7 @@ def test_life_boundaries_have_truthful_ordered_queue() -> None:
     assert "ksc_buffer(line)" not in emit
 
     flush = function_body(CAPTURE, "stock ksc_flush")
-    assert "g_kscLifeBufferOrder[life_i] < g_kscBufferOrder[data_i]" in flush
-    assert "while (data_i < g_kscBufferCount || life_i < g_kscLifeBufferCount)" in flush
+    assert "min(min(data_at, life_at), min(untracked_at, chatter_at))" in flush
     assert "g_kscLifeBuffer[life_i]" in flush
     assert "g_kscBuffer[data_i]" in flush
     assert "dropped %d LIFE boundary" in flush
@@ -395,11 +406,11 @@ def test_delayed_dodx_context_activates_only_on_exact_confirmation() -> None:
     assert "g_kscAttempted" not in untracked
     assert "g_kscEnqueued" not in untracked
     assert "g_kscDroppedByType" not in untracked
-    assert "g_kscBufferType[g_kscBufferCount] = KSC_EVENT_UNTRACKED" in untracked
+    # Its own pool; test_capture_buffers.py runs the pools rather than reading them.
+    assert "g_kscBuffer[" not in untracked and "g_kscBufferCount" not in untracked
 
     flush = function_body(CAPTURE, "stock ksc_flush")
-    assert "g_kscBufferType[data_i] >= 0" in flush
-    assert "g_kscBufferType[data_i] < KSC_EVENT_COUNT" in flush
+    assert "ksc_log_retain(g_kscUntrackedBuffer[untracked_i], KSC_EVENT_UNTRACKED)" in flush
 
     # Each stream's continuity now has to be measured against its OWN sequence
     # space (ksc_next_type_sequence), not the shared g_kscSequence counter that

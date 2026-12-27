@@ -95,6 +95,15 @@ jobs:
         working-directory: KTPAMXX
         run: python3 scripts/test_own_weapon_ledger.py
 
+      # Low-priority log lines must not displace tracked rows.
+      - name: Prove the capture buffer scenarios discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_capture_buffers.py --selftest
+
+      - name: Test the capture buffers
+        working-directory: KTPAMXX
+        run: python3 scripts/test_capture_buffers.py
+
       # Selftest first: it reintroduces each historical re-entry defect and requires
       # the check to reject it, so a check that silently stopped matching the source
       # shows up here instead of passing forever on text it no longer understands.

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - stats_logging 1.42.0: tracked rows keep their slots, and the latency line has a real ping
+
+Goes out in the same build as 1.41.0 below.
+
+- Keep low-priority log lines from displacing tracked rows. No wire format, schema or daemon change.
+- `triggered "latency"` logged `(ping "0")` for every player since 2.6.14: `client_disconnected` reset the
+  ping totals before the line read them. They are read first now. A player who leaves before the first
+  sample (19.5 s) logs no latency line, where a 0 would be a made-up value.
+- Removed the plugin's old log buffer and its 5-second task. Nothing had written to it since the headshot
+  marker moved into `frag_context`.
+
 ### Fixed - stats_logging 1.41.0: own-weapon kills follow the gun itself, not the nearest one
 
 `own_weapon_kill` worked out whose gun a player had picked up from position: the nearest gun of that

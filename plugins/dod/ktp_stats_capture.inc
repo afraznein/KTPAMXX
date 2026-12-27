@@ -116,13 +116,19 @@
 // a Lane B run -- watch for `[KTP-STATS] dropped` lines -- rather than trust
 // this number; the same rule the line-length budget below already follows.
 #define KSC_BUF_MAX_ENTRIES 128
-// Sized for the longest line we emit: frag_context, with two full player
-// strings (32-char name + userid + steamid + team each, ~70 apiece) plus nine
-// properties plus producer match/half/clocks. A synthetic maximum-width
-// contract line is 764 bytes; 768 preserves it including the NUL terminator.
-// A truncated line does not fail loudly -- it silently loses trailing clocks.
+// Sized for the longest line we emit (frag_context). A truncated line does not
+// fail loudly; it silently loses trailing clocks.
 #define KSC_BUF_LINE_LEN    1024
 #define KSC_BUF_FLUSH_SECS  5.0
+
+// Untracked lines have pools of their own, so nothing without a producer sequence can
+// take a slot a tracked row needs.
+#define KSC_UNTRACKED_BUF_MAX_ENTRIES 128
+// Voice commands and hand signals get a fixed share per player, so one player's cannot
+// take another's. dod.so plays at most one of each a second; the share is that and spare.
+#define KSC_CHATTER_PER_PLAYER 12
+#define KSC_CHATTER_BUF_MAX_ENTRIES (MAX_PLAYERS * KSC_CHATTER_PER_PLAYER)
+#define KSC_CHATTER_LINE_LEN 192
 
 // Life boundaries are control-plane facts. Keep them out of the high-volume
 // damage/frag queue so a hit burst cannot consume their capacity. This queue
@@ -333,6 +339,14 @@ new g_kscBuffer[KSC_BUF_MAX_ENTRIES][KSC_BUF_LINE_LEN]
 new g_kscBufferType[KSC_BUF_MAX_ENTRIES]
 new g_kscBufferOrder[KSC_BUF_MAX_ENTRIES]
 new g_kscBufferCount = 0
+new g_kscUntrackedBuffer[KSC_UNTRACKED_BUF_MAX_ENTRIES][KSC_BUF_LINE_LEN]
+new g_kscUntrackedOrder[KSC_UNTRACKED_BUF_MAX_ENTRIES]
+new g_kscUntrackedCount = 0
+new g_kscChatterBuffer[KSC_CHATTER_BUF_MAX_ENTRIES][KSC_CHATTER_LINE_LEN]
+new g_kscChatterOrder[KSC_CHATTER_BUF_MAX_ENTRIES]
+new g_kscChatterCount = 0
+new g_kscChatterUsed[MAX_PLAYERS + 1]
+new g_kscChatterSkipped = 0
 new g_kscDropped = 0
 // Console-only running total, same lifecycle as g_kscDropped (reset every
 // flush) -- not part of the KTP_CAPTURE_HEALTH schema, so adding it needed
@@ -624,7 +638,7 @@ stock bool:ksc_shots_enabled() {
 stock ksc_cfg() {
 	// plugin_cfg, not plugin_init: in extension mode plugin_init runs inside a
 	// hookchain handler, where a repeating set_task intermittently fails to
-	// register. Same reason the stock buffer's task is registered there.
+	// register.
 	set_task(KSC_BUF_FLUSH_SECS, "ksc_flush_task", KSC_TASK_FLUSH, .flags="b")
 	set_task(KSC_ZONE_POLL_SECS, "ksc_zone_poll_task", KSC_TASK_ZONES, .flags="b")
 	set_task(KSC_POSITION_BROADCAST_SECS, "ksc_position_broadcast_task", KSC_TASK_POSITIONS, .flags="b")
@@ -761,8 +775,7 @@ stock ksc_emit_health(const matchid[], half) {
 stock bool:ksc_buffer(const line[], event_type) {
 	g_kscAttempted[event_type]++
 	if (g_kscBufferCount >= KSC_BUF_MAX_ENTRIES) {
-		// Deliberately NOT an inline flush (which is what the stock buffer_log
-		// does when full): this runs in postthink, and a synchronous write here
+		// Deliberately NOT an inline flush: this runs in postthink, and a synchronous write here
 		// is precisely the frame stall the buffering exists to prevent. Drop and
 		// count instead -- the task drains within KSC_BUF_FLUSH_SECS, and a
 		// non-zero counter in the logs is the signal to raise the size.
@@ -789,20 +802,17 @@ stock bool:ksc_buffer(const line[], event_type) {
 
 // Damage/frag/assist/break markers remain useful factual diagnostics when the
 // MatchHandler start forward has fired but DODX has not confirmed the same id.
-// Keep those explicit matchid="-" / half=0 records on the existing async ring,
-// but never assign them a producer sequence or charge them to the pending
-// match's health counters. Buffer order is independent from producer sequence
-// so an untracked marker cannot reorder a tracked life/data marker at flush.
+// Those explicit matchid="-" / half=0 records get no producer sequence, no health
+// counter and no slot in the tracked ring.
 stock bool:ksc_untracked_buffer(const line[]) {
-	if (g_kscBufferCount >= KSC_BUF_MAX_ENTRIES) {
+	if (g_kscUntrackedCount >= KSC_UNTRACKED_BUF_MAX_ENTRIES) {
 		g_kscDropped++
 		return false
 	}
 
-	copy(g_kscBuffer[g_kscBufferCount], KSC_BUF_LINE_LEN - 1, line)
-	g_kscBufferType[g_kscBufferCount] = KSC_EVENT_UNTRACKED
-	g_kscBufferOrder[g_kscBufferCount] = ksc_next_buffer_order()
-	g_kscBufferCount++
+	copy(g_kscUntrackedBuffer[g_kscUntrackedCount], KSC_BUF_LINE_LEN - 1, line)
+	g_kscUntrackedOrder[g_kscUntrackedCount] = ksc_next_buffer_order()
+	g_kscUntrackedCount++
 	return true
 }
 
@@ -1046,28 +1056,45 @@ public ksc_flush_task() {
 }
 
 stock ksc_flush() {
-	// Both capacity pools share one enqueue order. Merge their already ordered
-	// contents so neither queue can jump ahead of the other on the wire. This is
-	// deliberately separate from producer sequence: untracked sentinel records
-	// have sequence=0 and do not belong to a match health stream.
-	new data_i = 0, life_i = 0
-	while (data_i < g_kscBufferCount || life_i < g_kscLifeBufferCount) {
-		if (life_i < g_kscLifeBufferCount &&
-			(data_i >= g_kscBufferCount || g_kscLifeBufferOrder[life_i] < g_kscBufferOrder[data_i])) {
+	// Every pool shares one enqueue order. Merge their already ordered contents so
+	// none can jump ahead of another on the wire. Separate from producer sequence:
+	// untracked records have sequence=0 and belong to no match health stream.
+	new data_i = 0, life_i = 0, untracked_i = 0, chatter_i = 0
+	for (;;) {
+		new data_at = data_i < g_kscBufferCount ? g_kscBufferOrder[data_i] : cellmax
+		new life_at = life_i < g_kscLifeBufferCount ? g_kscLifeBufferOrder[life_i] : cellmax
+		new untracked_at = untracked_i < g_kscUntrackedCount ? g_kscUntrackedOrder[untracked_i] : cellmax
+		new chatter_at = chatter_i < g_kscChatterCount ? g_kscChatterOrder[chatter_i] : cellmax
+		new next_at = min(min(data_at, life_at), min(untracked_at, chatter_at))
+		if (next_at == cellmax)
+			break
+		if (next_at == life_at) {
 			ksc_log_retain(g_kscLifeBuffer[life_i], g_kscLifeBufferType[life_i])
 			g_kscEmitted[g_kscLifeBufferType[life_i]]++
 			life_i++
-		} else {
+		} else if (next_at == data_at) {
 			ksc_log_retain(g_kscBuffer[data_i], g_kscBufferType[data_i])
-			if (g_kscBufferType[data_i] >= 0 && g_kscBufferType[data_i] < KSC_EVENT_COUNT)
-				g_kscEmitted[g_kscBufferType[data_i]]++
+			g_kscEmitted[g_kscBufferType[data_i]]++
 			data_i++
+		} else if (next_at == untracked_at) {
+			ksc_log_retain(g_kscUntrackedBuffer[untracked_i], KSC_EVENT_UNTRACKED)
+			untracked_i++
+		} else {
+			ksc_log_retain(g_kscChatterBuffer[chatter_i], KSC_EVENT_UNTRACKED)
+			chatter_i++
 		}
 	}
 
 	g_kscBufferCount = 0
 	g_kscLifeBufferCount = 0
+	g_kscUntrackedCount = 0
+	g_kscChatterCount = 0
+	arrayset(g_kscChatterUsed, 0, sizeof(g_kscChatterUsed))
 
+	if (g_kscChatterSkipped > 0) {
+		log_amx("[KTP-STATS] skipped %d low-priority line(s) over the per-player share", g_kscChatterSkipped)
+		g_kscChatterSkipped = 0
+	}
 	if (g_kscDropped > 0) {
 		log_amx("[KTP-STATS] dropped %d capture event(s) -- buffer/tracker capacity full", g_kscDropped)
 		g_kscDropped = 0
@@ -4224,7 +4251,7 @@ stock strtok_seq(const src[], out[], len) {
 // already did -- `voice_bazooka` is nobody's command and reached production as
 // the one unresolved code migration 048 had to explain.
 // NOT a KSC stream: no sequence, no health row, no KSC_CAPABILITIES entry.
-// Untracked buffer, never a direct log_message -- this forward runs inside
+// Its own buffer, never a direct log_message -- this forward runs inside
 // SV_ClientCommand, where synchronous log I/O stalls the frame as it does in
 // postthink.
 // Voice-menu picks (1.33.0). Most players never send `voice_negative`: they open a
@@ -4270,12 +4297,21 @@ stock bool:ksc_is_seeded_chatter(const cmd[]) {
 	return false
 }
 
+// Counted per flush, and not cleared when the slot changes hands: the ring is exactly
+// every slot's share, so a recount would let one slot take another's.
 stock ksc_log_player_action(id, const code[]) {
-	new safe_cmd[40], who[96], line[KSC_BUF_LINE_LEN]
+	if (g_kscChatterUsed[id] >= KSC_CHATTER_PER_PLAYER) {
+		g_kscChatterSkipped++
+		return
+	}
+	g_kscChatterUsed[id]++
+
+	new safe_cmd[40], who[96]
 	ksc_wire_sanitize(code, safe_cmd, charsmax(safe_cmd))
 	ksc_player_str(id, who, charsmax(who))
-	formatex(line, charsmax(line), "^"%s^" triggered ^"%s^"", who, safe_cmd)
-	ksc_untracked_buffer(line)
+	formatex(g_kscChatterBuffer[g_kscChatterCount], KSC_CHATTER_LINE_LEN - 1, "^"%s^" triggered ^"%s^"", who, safe_cmd)
+	g_kscChatterOrder[g_kscChatterCount] = ksc_next_buffer_order()
+	g_kscChatterCount++
 }
 
 public client_command(id) {
