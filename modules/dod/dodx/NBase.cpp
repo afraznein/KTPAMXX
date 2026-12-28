@@ -12,7 +12,6 @@
 // DODX Module
 //
 
-#include <stdarg.h>   // dump_append (round-timer diagnostic)
 #include <string.h>   // memcpy (grenade pickup ammo-slot probe)
 #include "amxxmodule.h"
 #include "dodx.h"
@@ -1122,7 +1121,7 @@ static cell AMX_NATIVE_CALL dodx_has_gamerules(AMX *amx, cell *params)
 // holds the scheduled completion time, so the post-rebase clock is projected
 // from it — callers get the correct post-go-live value for the entire
 // countdown window instead of a stale pre-restart clock. Members confirmed
-// against a live go-live via dodx_test_scan_gamerules (2026-07-11); offsets
+// against a live go-live; offsets
 // from shipped gamedata (identical across platforms for these members).
 //
 // Returns seconds remaining as a float; -1.0 when unavailable (no gamerules,
@@ -1269,45 +1268,6 @@ static cell AMX_NATIVE_CALL dodx_get_score_tick_period(AMX *amx, cell *params)
 		return -1;
 
 	return delay;
-}
-
-// KTP: Test/diagnostic-only: explain what dodx_get_score_tick_time() is seeing.
-//
-// That native deliberately returns -1.0 on every failure path rather than a
-// fabricated clock, which makes "the scoring panel isn't showing" indivisible
-// from outside: no master entity, unresolved offsets, an inactive master and an
-// implausible read all look identical. This prints which one it is.
-// Read-only and safe on any map in any state. Production plugins MUST NOT call it.
-// native dodx_test_dump_score_tick();
-static cell AMX_NATIVE_CALL dodx_test_dump_score_tick(AMX *amx, cell *params)
-{
-	edict_t *pMaster = DODX_GetCPMaster();
-
-	if (!pMaster)
-	{
-		MF_Log("[DODX] scoretick: NO dod_control_point_master entity found "
-			"(offsets time=%d delay=%d active=%d)",
-			g_iCPMGivePointsTimeOffset, g_iCPMGivePointsDelayOffset, g_iCPMActiveOffset);
-		return 0;
-	}
-
-	if (g_iCPMGivePointsTimeOffset < 0)
-	{
-		MF_Log("[DODX] scoretick: master found but m_fGivePointsTime offset unresolved");
-		return 0;
-	}
-
-	char *pd = (char *)pMaster->pvPrivateData;
-	int active = (g_iCPMActiveOffset >= 0) ? *(int *)(pd + g_iCPMActiveOffset) : -1;
-	float target = *(float *)(pd + g_iCPMGivePointsTimeOffset);
-	int delay = (g_iCPMGivePointsDelayOffset >= 0)
-		? *(int *)(pd + g_iCPMGivePointsDelayOffset) : -1;
-
-	MF_Log("[DODX] scoretick: active=%d givePointsTime=%.2f delay=%d now=%.2f remaining=%.2f%s",
-		active, target, delay, gpGlobals->time, target - gpGlobals->time,
-		(active == 0) ? "  <- INACTIVE MASTER: native reports unavailable" : "");
-
-	return 1;
 }
 
 // KTP: Broadcast TeamScore message to all clients
@@ -1548,27 +1508,6 @@ static cell AMX_NATIVE_CALL dodx_get_user_movetype(AMX *amx, cell *params)
 	return pPlayer->pEdict->v.movetype;
 }
 
-// KTP: Diagnostic — check why CHECK_PLAYER fails for a player index
-// dodx_debug_player_state(id)
-// Returns bitmask: bit0=ingame, bit1=pEdict!=null, bit2=!free, bit3=!FNullEnt
-// A fully valid player returns 15 (0xF). 0 means completely uninitialized.
-static cell AMX_NATIVE_CALL dodx_debug_player_state(AMX *amx, cell *params)
-{
-	int index = params[1];
-	if (index < 1 || index > gpGlobals->maxClients)
-		return -1;
-
-	CPlayer* pPlayer = GET_PLAYER_POINTER_I(index);
-	int result = 0;
-
-	if (pPlayer->ingame)       result |= 1;
-	if (pPlayer->pEdict)       result |= 2;
-	if (pPlayer->pEdict && !pPlayer->pEdict->free)      result |= 4;
-	if (pPlayer->pEdict && !FNullEnt(pPlayer->pEdict))   result |= 8;
-
-	return result;
-}
-
 // KTP: Send AmmoX message to update client HUD
 // dodx_send_ammox(id, ammo_slot, count)
 // ammo_slot is a raw ammo-type index and is NOT constant across maps — get the
@@ -1756,32 +1695,6 @@ static cell AMX_NATIVE_CALL dodx_strip_grenade(AMX *amx, cell *params)
 		return 0;
 
 	*pAmmo = 0;
-
-	return 1;
-}
-
-// dodx_debug_dump_ammo(id)
-// This map's resolved grenade slots plus the player's non-zero m_rgAmmo entries.
-static cell AMX_NATIVE_CALL dodx_debug_dump_ammo(AMX *amx, cell *params)
-{
-	int index = params[1];
-	CHECK_PLAYER(index);
-
-	CPlayer* pPlayer = GET_PLAYER_POINTER_I(index);
-	if (!pPlayer->pEdict || !pPlayer->pEdict->pvPrivateData)
-		return 0;
-
-	const int *pAmmo = (const int*)pPlayer->pEdict->pvPrivateData + PDOFFSET_AMMO_ARRAY;
-
-	MF_Log("[DODX DEBUG] Player %d - m_rgAmmo at int-offset %d; grenade slots this map: hand=%d stick=%d mills=%d",
-		index, PDOFFSET_AMMO_ARRAY,
-		DODX_GrenadeAmmoIndex(13), DODX_GrenadeAmmoIndex(14), DODX_GrenadeAmmoIndex(36));
-
-	for (int i = 0; i < DODX_MAX_AMMO_SLOTS; i++)
-	{
-		if (pAmmo[i] != 0)
-			MF_Log("[DODX DEBUG]   m_rgAmmo[%d] = %d", i, pAmmo[i]);
-	}
 
 	return 1;
 }
@@ -2112,194 +2025,6 @@ static cell AMX_NATIVE_CALL dodx_test_dispatch_stats_flush(AMX *amx, cell *param
 
 	MF_ExecuteForward(iFFlushStats, id);
 	return 1;
-}
-
-// dodx_test_dump_round_timers()
-// Diagnostic: logs every known DoD round/half-timer candidate field in one
-// line, plus one line per timer-suspect entity found by classname scan.
-// Used by the KTPHudObserver timer-probe harness to empirically identify
-// which field drives the client's visible half clock on standard (non-para)
-// maps and its semantics (absolute end-gametime vs seconds-remaining) — the
-// decision input for dodx_get_round_time(). For each float two derived
-// interpretations are logged: A = raw − gpGlobals->time (remaining if the
-// field is an absolute end time), B = gpGlobals->time − raw (elapsed if it
-// is a start anchor). Read-only; safe on any map in any state. Offsets come
-// from shipped gamedata (see moduleconfig.cpp OnPluginsLoaded); -1 =
-// unresolved, that field is skipped. Returns the number of entities whose
-// offsets were actually read — candidates that matched the classname substring
-// but are not a known CDodRoundTimer are logged and skipped, not counted.
-// Production plugins MUST NOT call this (diagnostic only).
-// Saturating snprintf-append: snprintf returns the WOULD-HAVE-written length,
-// so naive `len += snprintf(...)` can push len past the buffer and turn the
-// next `sizeof - len` into unsigned wraparound. Clamps len to cap.
-static int dump_append(char *buf, int len, int cap, const char *fmt, ...)
-{
-	if (len < 0 || len >= cap)
-		return cap;
-	va_list ap;
-	va_start(ap, fmt);
-	int wrote = vsnprintf(buf + len, cap - len, fmt, ap);
-	va_end(ap);
-	if (wrote < 0)
-		return cap;
-	len += wrote;
-	return (len > cap) ? cap : len;
-}
-
-// Classnames whose private data is actually a CDodRoundTimer. Exact match
-// only — see the entity scan below for why a substring is not enough.
-static const char *const kRoundTimerClasses[] = {
-	"dod_round_timer",
-};
-
-static cell AMX_NATIVE_CALL dodx_test_dump_round_timers(AMX *amx, cell *params)
-{
-	float now = gpGlobals->time;
-	char line[512];
-	int len = dump_append(line, 0, sizeof(line), "[DODX] rtdump t=%.3f gr=%d",
-		now, DODX_HasGameRules() ? 1 : 0);
-
-	if (DODX_HasGameRules())
-	{
-		char *gr = (char*)*g_pGameRulesAddress;
-		if (g_iGrRoundTimeOffset >= 0)
-		{
-			float flRoundTime = *(float*)(gr + g_iGrRoundTimeOffset);
-			len = dump_append(line, len, sizeof(line),
-				" gr.flRT=%.2f grA=%.2f grB=%.2f",
-				flRoundTime, flRoundTime - now, now - flRoundTime);
-		}
-		if (g_iParaTimerPtrOffset >= 0)
-		{
-			char *para = *(char**)(gr + g_iParaTimerPtrOffset);
-			len = dump_append(line, len, sizeof(line), " para=%p", (void*)para);
-			if (para)
-			{
-				if (g_iParaRoundTimerOffset >= 0)
-				{
-					float fRoundTimer = *(float*)(para + g_iParaRoundTimerOffset);
-					len = dump_append(line, len, sizeof(line),
-						" para.fRT=%.2f paraA=%.2f paraB=%.2f",
-						fRoundTimer, fRoundTimer - now, now - fRoundTimer);
-				}
-				if (g_iParaBTimerOffset >= 0)
-				{
-					len = dump_append(line, len, sizeof(line), " para.bT=%d",
-						(int)*(unsigned char*)(para + g_iParaBTimerOffset));
-				}
-			}
-		}
-	}
-	MF_Log("%s", line);
-
-	// Entity scan: any edict whose classname smells like a timer, dumped at
-	// the CDodRoundTimer offsets — the fallback source if the gamerules-level
-	// fields turn out to be dead on standard maps.
-	int found = 0;
-	for (int i = gpGlobals->maxClients + 1; i < gpGlobals->maxEntities; i++)
-	{
-		edict_t *pEnt = INDEXENT(i);
-		if (!pEnt || pEnt->free || !pEnt->pvPrivateData)
-			continue;
-		const char *cls = STRING(pEnt->v.classname);
-		if (!cls || !cls[0])
-			continue;
-		if (!strstr(cls, "timer") && !strstr(cls, "round") && !strstr(cls, "clock"))
-			continue;
-
-		// The substring match is a DISCOVERY filter, not a type check: the
-		// CDodRoundTimer offsets reach ~356 bytes into pvPrivateData, so
-		// dereferencing them on whatever happened to contain "round" reads off
-		// the end of any smaller class. Report every candidate; only read the
-		// ones whose classname matches exactly.
-		bool known = false;
-		for (size_t k = 0; k < sizeof(kRoundTimerClasses) / sizeof(kRoundTimerClasses[0]); k++)
-		{
-			if (!strcmp(cls, kRoundTimerClasses[k])) { known = true; break; }
-		}
-		if (!known)
-		{
-			MF_Log("[DODX] rtdump-ent idx=%d cls=%s SKIPPED (not a known "
-				"CDodRoundTimer classname; offsets not dereferenced)", i, cls);
-			continue;
-		}
-
-		char *pd = (char*)pEnt->pvPrivateData;
-		float fRT  = (g_iRTimerRoundTimeOffset >= 0) ? *(float*)(pd + g_iRTimerRoundTimeOffset) : -1.0f;
-		float fLen = (g_iRTimerLengthOffset    >= 0) ? *(float*)(pd + g_iRTimerLengthOffset)    : -1.0f;
-		int   bT   = (g_iRTimerBTimerOffset    >= 0) ? (int)*(unsigned char*)(pd + g_iRTimerBTimerOffset) : -1;
-		MF_Log("[DODX] rtdump-ent idx=%d cls=%s rt.fRT=%.2f entA=%.2f entB=%.2f rt.fLen=%.2f rt.bT=%d",
-			i, cls, fRT, fRT - now, now - fRT, fLen, bT);
-		found++;
-	}
-	return found;
-}
-
-// dodx_test_scan_gamerules()
-// Diagnostic: change-scanner over the first GR_SCAN_BYTES of the gamerules
-// private data. First call snapshots and logs a baseline marker; every later
-// call logs one line per dword that CHANGED since the previous call (offset,
-// old/new as both float and int), then refreshes the snapshot. Purpose: the
-// shipped-gamedata round-timer fields all proved dead on standard maps, but
-// the DoD half clock demonstrably rebases inside gamerules at the
-// mp_clan_restartround completion — diffing the struct across that edge
-// exposes the real anchor member (a float jumping to ~restart gametime, to
-// ~half-end gametime, or a fresh countdown). Capped at GR_SCAN_MAX_LINES
-// lines per call to bound log volume. Read-only; test/diagnostic only.
-// Returns the number of changed dwords (may exceed the log cap), -1 if no
-// gamerules pointer.
-//
-// GR_SCAN_BYTES stays within the gamedata-documented CDoDTeamPlay extent
-// (last documented member m_iEndIntermissionButtonHit at 572 + 4 = 576) —
-// scanning past the allocation would be a genuine OOB read even if only a
-// diagnostic. The 2026-07-11 half-clock discovery landed well inside this
-// (m_flDoDMapTime@36, m_flRestartRoundTime@560).
-#define GR_SCAN_BYTES     576
-#define GR_SCAN_MAX_LINES 40
-static cell AMX_NATIVE_CALL dodx_test_scan_gamerules(AMX *amx, cell *params)
-{
-	static unsigned char s_snap[GR_SCAN_BYTES];
-	static void *s_snapFrom = nullptr;   // gamerules ptr the snapshot was taken from
-
-	if (!DODX_HasGameRules())
-		return -1;
-
-	char *gr = (char*)*g_pGameRulesAddress;
-
-	if (s_snapFrom != (void*)gr)
-	{
-		// First call, or gamerules was reallocated (new map) — new baseline.
-		memcpy(s_snap, gr, GR_SCAN_BYTES);
-		s_snapFrom = (void*)gr;
-		MF_Log("[DODX] grscan baseline t=%.3f gr=%p bytes=%d", gpGlobals->time, (void*)gr, GR_SCAN_BYTES);
-		return 0;
-	}
-
-	int changed = 0, logged = 0;
-	for (int off = 0; off <= GR_SCAN_BYTES - 4; off += 4)
-	{
-		unsigned int oldv, newv;
-		memcpy(&oldv, s_snap + off, 4);
-		memcpy(&newv, gr + off, 4);
-		if (oldv == newv)
-			continue;
-
-		changed++;
-		if (logged < GR_SCAN_MAX_LINES)
-		{
-			float oldf, newf;
-			memcpy(&oldf, &oldv, 4);
-			memcpy(&newf, &newv, 4);
-			MF_Log("[DODX] grscan t=%.3f off=%d old_f=%.3f new_f=%.3f old_i=%d new_i=%d",
-				gpGlobals->time, off, oldf, newf, (int)oldv, (int)newv);
-			logged++;
-		}
-	}
-	if (changed > logged)
-		MF_Log("[DODX] grscan t=%.3f (%d more changed dwords suppressed)", gpGlobals->time, changed - logged);
-
-	memcpy(s_snap, gr, GR_SCAN_BYTES);
-	return changed;
 }
 
 // KTP: read a player's aim/movement summary. Measurements only -- no threshold is
@@ -3103,13 +2828,11 @@ AMX_NATIVE_INFO base_Natives[] =
 	{"dodx_set_user_noclip", dodx_set_user_noclip},
 	{"dodx_clear_user_cheat_flags", dodx_clear_user_cheat_flags},
 	{"dodx_get_user_movetype", dodx_get_user_movetype},
-	{"dodx_debug_player_state", dodx_debug_player_state},
 	{"dodx_send_ammox", dodx_send_ammox},
 
 	// KTP: Give grenade weapon (for practice mode infinite grenades)
 	{"dodx_give_grenade", dodx_give_grenade},
 	{"dodx_strip_grenade", dodx_strip_grenade},
-	{"dodx_debug_dump_ammo", dodx_debug_dump_ammo},
 
 	// KTP: Player class/team/position manipulation (hostname broadcast state restoration)
 	{"dodx_set_user_class", dodx_set_user_class},
@@ -3137,11 +2860,6 @@ AMX_NATIVE_INFO base_Natives[] =
 	{"dodx_test_dispatch_changeclass",       dodx_test_dispatch_changeclass},
 	{"dodx_test_dispatch_client_death",      dodx_test_dispatch_client_death},
 	{"dodx_test_dispatch_stats_flush",       dodx_test_dispatch_stats_flush},
-
-	// KTP: Round-timer diagnostics (test/diagnostic only — see impl comments)
-	{"dodx_test_dump_round_timers",          dodx_test_dump_round_timers},
-	{"dodx_test_dump_score_tick",            dodx_test_dump_score_tick},
-	{"dodx_test_scan_gamerules",             dodx_test_scan_gamerules},
 
 	// KTP: shadow-mode aim/movement counters (blind audit tier 2.4 / 2.6)
 	{"dodx_get_aim_stats",                   dodx_get_aim_stats},
