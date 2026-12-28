@@ -506,6 +506,34 @@ jobs:
           ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -Imodules/dod/dodx -o /tmp/test_weapon_diff scripts/test_weapon_diff.cpp
           /tmp/test_weapon_diff
 
+      # Core's own check of a command's admin flag. The negative control is the
+      # dispatch loop without it, where every matching handler runs.
+      - name: Prove the command-access order checks discriminate
+        working-directory: KTPAMXX
+        run: python3 scripts/test_cmd_access_order.py --selftest
+
+      - name: Test the command dispatch checks access first
+        working-directory: KTPAMXX
+        run: python3 scripts/test_cmd_access_order.py
+
+      - name: Prove the command-access test discriminates
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -DNEGATIVE_CONTROL -Iamxmodx -o /tmp/test_cmd_access_neg scripts/test_cmd_access.cpp
+          if /tmp/test_cmd_access_neg; then
+            echo 'FAIL: the negative control PASSED, so this gate asserts nothing'
+            exit 1
+          fi
+          echo 'negative control failed as required'
+
+      - name: Test the command access decision
+        working-directory: KTPAMXX
+        run: |
+          set -e
+          ${{ matrix.cxx }} -m32 -O2 -std=gnu++14 -Iamxmodx -o /tmp/test_cmd_access scripts/test_cmd_access.cpp
+          /tmp/test_cmd_access
+
       - name: Install AMBuild
         run: |
           python3 -m pip install --upgrade pip setuptools wheel

@@ -111,6 +111,14 @@ and a core lands in `/tmp`. The Tier-2 suite does not reproduce teardown-time pr
 green Tier-2 run does not prove the gate still holds; `scripts/test_precache_gate.py` (run in
 `ci.yml`) holds its shape in source.
 
+## Admin flags on client commands
+
+Core refuses a client command when the player lacks the flag it was registered with
+(`SV_ClientCommand_RH`, `amxmodx/KTPCmdAccess.h`) and logs `[CMDACCESS]`. It is a second check:
+**handlers still call `cmd_access` or test the flag themselves**, because a command registered without
+a flag gets no help from core. `KTPCommandAllowed` has to give the same answer as `cmd_access` in
+`amxmisc.inc`; change them together. The server console, rcon and `amxclient_cmd` are not checked.
+
 ## Key Include Files
 | Include | Purpose |
 |---------|---------|
