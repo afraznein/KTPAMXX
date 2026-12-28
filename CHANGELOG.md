@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - core: a client command's admin flag is checked before the plugin sees it
+
+`register_clcmd` and `register_concmd` take an admin flag, and core only passed it on: checking it was
+left to each handler. Core now checks it too, as defence in depth. Handlers keep their own checks.
+
+- The test is `cmd_access`'s: flag 0 and -1 are open to everyone, `ADMIN_ADMIN` takes any admin,
+  otherwise one matching flag is enough. A level changed in `cmdaccess.ini` is the one tested.
+- A refused command does not reach that plugin or the game. The player is told `You have no access to
+  that command` in the console, in English, where a plugin may have used its own wording.
+- Each refusal writes a `[CMDACCESS]` line to the AMXX log with the registered command, the plugin, the
+  flag it needs and the player. A player gets 5 lines, then one every 10 seconds; the next line counts
+  the ones left out. Arguments are never logged.
+- Only that registration is skipped. If another plugin offers the same command to everyone, it runs.
+- A plugin that registers bare `say` or `say_team` with a flag is listening to chat, so it is called as
+  before. `say .foo` with a flag is a command and is checked.
+- Not checked: the server console and rcon, commands a plugin issues with `amxclient_cmd`, and the
+  Metamod path, which KTP does not run.
+
+A plugin that registers a flag only so `amx_help` hides the command, and lets other players in from its
+handler, must now register flag 0.
+
 ### Fixed - stats_logging 1.42.0: tracked rows keep their slots, and the latency line has a real ping
 
 Goes out in the same build as 1.41.0 below.

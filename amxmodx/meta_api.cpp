@@ -3802,6 +3802,32 @@ static void KTPAMX_InitAsRehldsExtension()
 	AMXXLOG_Log("KTP AMX initialized as ReHLDS extension (no Metamod)");
 }
 
+// True when the player holds the flag the command was registered with. Handlers keep
+// their own checks; this is a second one that does not depend on them.
+static bool KTP_CommandAllowed(const CPlayer *pPlayer, CmdMngr::Command &command)
+{
+	const bool isServerHost = !IS_DEDICATED_SERVER() && pPlayer->index == 1;
+
+	return KTPCommandAllowed(command.getFlags(), pPlayer->flags[0], isServerHost)
+		|| KTPIsChatListener(command.getCommand(), command.getArgument());
+}
+
+static void KTP_LogRefusedCommand(CPlayer *pPlayer, edict_t *pEdict, CmdMngr::Command &command)
+{
+	int unlogged = 0;
+	if (!pPlayer->refusals.Take(static_cast<long>(time(nullptr)), unlogged))
+		return;
+
+	char flags[32];
+	UTIL_GetFlags(flags, command.getFlags());
+	const char *authid = GETPLAYERAUTHID(pEdict);
+
+	// The registered command line, never what the player typed after it.
+	AMXXLOG_Log("[CMDACCESS] refused \"%s\" (plugin \"%s\", needs \"%s\") from \"%s<%d><%s><>\", %d earlier refusal(s) not logged",
+		command.getCmdLine(), command.getPlugin()->getName(), flags,
+		pPlayer->name.chars(), GETPLAYERUSERID(pEdict), authid ? authid : "", unlogged);
+}
+
 // KTP: ReHLDS hookchain handler for SV_ClientCommand
 // This is the extension mode equivalent of C_ClientCommand
 // Instead of RETURN_META(MRES_SUPERCEDE), we simply return without calling chain->callNext
@@ -3876,16 +3902,40 @@ static void SV_ClientCommand_RH(IRehldsHook_SV_ClientCommand *chain, edict_t *pE
 	if (!aa)
 		aa = g_commands.clcmdbegin();
 
+	bool refused = false;
+
 	while (aa)
 	{
 		if ((*aa).matchCommandLine(cmd, arg) && (*aa).getPlugin()->isExecutable((*aa).getFunction()))
 		{
+			// Skip only this registration: another plugin may offer the same command to everyone.
+			if (!KTP_CommandAllowed(pPlayer, *aa))
+			{
+				KTP_LogRefusedCommand(pPlayer, pEdict, *aa);
+				refused = true;
+				++aa;
+				continue;
+			}
+
 			ret = executeForwards((*aa).getFunction(), static_cast<cell>(pPlayer->index),
 				static_cast<cell>((*aa).getFlags()), static_cast<cell>((*aa).getId()));
 			if (ret & 2) supercede = true;
 			if (ret & 1) return; // Supercede immediately
 		}
 		++aa;
+	}
+
+	// Keep it from the game, as a handler's PLUGIN_HANDLED would: a refused "say .foo"
+	// must not come out as chat.
+	if (refused)
+	{
+		if (pPlayer->ingame && !pPlayer->IsBot())
+		{
+			// UTIL_ClientPrint writes to a fixed offset of its buffer.
+			char reply[256] = "You have no access to that command\n";
+			UTIL_ClientPrint(pEdict, HUD_PRINTCONSOLE, reply);
+		}
+		supercede = true;
 	}
 
 	// Check menu commands

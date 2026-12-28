@@ -91,6 +91,7 @@ bool CPlayer::Connect(const char* connectname, const char* ipaddress)
 	newmenu = -1;
 	
 	memset(flags, 0, sizeof(flags));
+	refusals.Reset();
 	memset(weapons, 0, sizeof(weapons));
 	
 	initialized = true;

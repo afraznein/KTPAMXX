@@ -11,6 +11,7 @@
 #define CMISC_H
 
 #include "sh_list.h"
+#include "KTPCmdAccess.h"
 
 // *****************************************************
 // class CPlayer
@@ -63,6 +64,7 @@ public:
 	int keys;
 	int index;
 	int flags[32];
+	KTPRefusalLog refusals;
 
 	int death_headshot;
 	int death_killer;
