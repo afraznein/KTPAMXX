@@ -47,6 +47,14 @@ enum ResourceType_t
 
 /**
 * enum EngineFunc
+*
+* @note  KTP extension mode clears every RegisterHookChain registration at each map
+*        change, before the next map's plugin_precache. A registration lasts from the
+*        forward that made it until the next map change. Hooks that fire while the map
+*        loads (RH_SV_ActivateServer, the precache hooks, RH_SV_AddResource,
+*        RH_EV_Precache, RH_GetEntityInit, RH_ED_Alloc for map entities) must be
+*        registered in plugin_precache; registered in plugin_init they miss the load
+*        and are cleared before the next one. Runtime hooks go in plugin_init.
 */
 enum EngineFunc
 {
@@ -227,6 +235,8 @@ enum EngineFunc
 	* @note             Return HC_SUPERCEDE to cancel the map change
 	* @note             This hooks server_cmd("changelevel ...") and console changelevel commands
 	* @note             For game DLL pfnChangeLevel calls, use RH_PF_changelevel_I
+	* @note             Post handlers do not run when the change goes through: the map, and the
+	*                   plugin's own hooks, are replaced before the call returns. Use a pre handler.
 	*/
 	RH_Host_Changelevel_f,
 

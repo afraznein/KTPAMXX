@@ -96,6 +96,10 @@ keep any new once-per-map work in this hook behind it. `GetState()` needs the fu
 `header-drift.yml` prefix-checks that class against KTP-ReHLDS
 (`scripts/check_vtable_prefix.py`), so a reorder or mid-class insert fails CI.
 
+**Nothing scheduled runs while the server is inactive.** `SV_Frame_RH` returns when `IsActive()` is
+false, so core runs no tasks, frame callbacks or module frame functions between a console `quit` or
+a failed `map` and the next activation.
+
 The `KTPAMX_InitAsRehldsExtension` fallback (`if (!g_bExtPrecacheProcessed)`) runs
 `plugin_precache` without `ENGINE_FORCE_UNMODIFIED`, so it cannot hit this error.
 

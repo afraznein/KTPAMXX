@@ -90,6 +90,10 @@ default of 0 the shot line is the same as before.
 `rw_flags` only up to 127 stores the whole rewind group NULL for a shot that carries bit 7. Leave
 `sv_unlag_percmd` at 0 until both are live.
 
+## [2.7.33.6104] - 2026-12-23 - dodx
+
+dodx md5 `884de6e43909c5d600d803f55434aadb`.
+
 ### Fixed - dodx: a new gun handed out during a stats pause is no longer reported as a pickup
 
 `dod_client_weaponpickup` is a diff of `pev->weapons` taken in the PreThink hook, and the hook
@@ -117,6 +121,10 @@ set.
 `scripts/test_weapon_diff.cpp` drives a restart onto a different gun, and its negative control
 restores the early return. `scripts/test_weapon_baseline_in_pause.py` checks that both PreThink
 paths follow the weapons before the paused branch returns.
+
+## [2.7.33.6100] - 2026-12-22 - dodx
+
+dodx md5 `f5d91b86764508378bab516e2cb4e020`.
 
 ### Fixed - dodx: DeathMsg's renamed-weapon ids are translated, so a bayonet kill is not a brit_knife
 
@@ -146,6 +154,11 @@ bayonet pair. A third negative control, `-DNEGATIVE_CONTROL_IDENTITY_DECODE`, re
 byte-as-index decode and fails on it; ci.yml runs it. The harness's garbage fill is now an odd
 byte, because GCC 13 at `-O1` and up read the old `0x5a` bool as false in one inlined test and
 true in another, failing a check on `main` that GCC 9 in CI passes.
+
+## [2.7.33.6092] - 2026-12-15 - core, dodx, stats_logging 1.40.0
+
+core md5 `4972c8680a6d41b3f965c2da08256208`, dodx `d2b5c5ed4306010be44033184e71c136`,
+stats_logging `0506878ea3b42fdb533ab2ebca9a9744`.
 
 ### Fixed - core: tasks no longer run in the frame after a console `quit`
 
@@ -184,6 +197,10 @@ workflow-scoped push and is left to a follow-up. The daemon reads the property b
 and stores NULL when it is absent, so `KSC_SCHEMA_CONTRACT` stays 26. **Ordering:** the new plugin
 needs a dodx with `dodx_get_shot_rewind2`, or it fails to load; ship the module no later than the
 plugin. The worst-case shot line is now 946 B against the 960 B ring.
+
+## [2.7.33.6087] - 2026-12-09 - core, dodx
+
+core md5 `90e270b77bf276ca8b5256671709a9a9`, dodx `8404e7d5630094c5f26a6c1f41c2d822`.
 
 ### Added - tools: `tools/amxx-inspect/`, read-only dumpers for compiled `.amxx` plugins
 
@@ -277,14 +294,6 @@ pinned one, or when it cannot tell. It only warns; the build goes on. The instal
 pin from `ci.yml` instead of carrying a second copy. `support/check_ambuild_pin.py`, tested by
 `scripts/test_check_ambuild_pin.py` in CI.
 
-### Fixed - dodx: an invalid-map changelevel no longer tears down the map being played
-
-`DODX_OnChangelevel` cleared the CP list, the edict base and grenade tracking on every game-DLL
-`pfnChangeLevel`, even one naming a map the engine then rejects. Play continued, the PreThink
-recovery re-`Init`ed every slot (`ingame = false`), and DODX counted nothing for the rest of the
-map. It now tears down only when `pfnIsMapValid` accepts the target, the same test core latches
-`g_bMapChangeInProgress` on. An admin `changelevel` never reached this hook and is unchanged.
-
 ### Added - dodx: `dodx_clear_user_cheat_flags(id)` clears console god and notarget
 
 The engine's `god` and `notarget` commands toggle `FL_GODMODE` / `FL_NOTARGET` and check
@@ -308,6 +317,19 @@ melee `saveShot`, `client_damage` and the kill path when paused, so what stats r
 While paused it now also zeroes `v.dmg_take` on the Health message, as it always has while stats
 run. KTPGrenadeDamage is the only fleet plugin with a `dod_damage_pre` handler. Held by
 `scripts/test_damage_pre_ahead_of_pause.py` (`--selftest`, six mutations).
+
+## [2.7.33.6062] - 2026-12-02 - core, dodx, stats_logging 1.39.2
+
+core md5 `6a1df194657a863f2f9e95d4996c417a`, dodx `cbdf27dbdc452051fe945fa92d29420a`,
+stats_logging `6119107accc18223aa1c61062099d6b4` (live 2026-12-03).
+
+### Fixed - dodx: an invalid-map changelevel no longer tears down the map being played
+
+`DODX_OnChangelevel` cleared the CP list, the edict base and grenade tracking on every game-DLL
+`pfnChangeLevel`, even one naming a map the engine then rejects. Play continued, the PreThink
+recovery re-`Init`ed every slot (`ingame = false`), and DODX counted nothing for the rest of the
+map. It now tears down only when `pfnIsMapValid` accepts the target, the same test core latches
+`g_bMapChangeInProgress` on. An admin `changelevel` never reached this hook and is unchanged.
 
 ### Fixed - dodx: two flags taken inside the score deferral each keep their own CP
 
@@ -388,6 +410,11 @@ it could only ever print SKIPPED.
 ### Documented - `amxx.cfg` runs once per process in extension mode
 
 Kept as decided: README now lists it under the extension-mode limitations.
+
+## [2.7.33.6049] - 2026-11-23, and the builds before it
+
+core md5 `8de806093024d7faa76fed1e28d84662`. The entries below went live in this build or an earlier
+2.7.33 one; they were not split by build when they shipped.
 
 ### Fixed - core: plugin_precache no longer runs during changelevel teardown
 
@@ -1432,7 +1459,7 @@ sounds. Timer fires with no steps means the *server* stopped emitting footsteps
 that is indistinguishable from every player moving silently, and the second is the
 reading that would be believed.
 
-🔻 **CORRECTED -- see the `step_timer_fires` entry under [Unreleased].** It co-moves
+🔻 **CORRECTED -- see the `step_timer_fires` entry above.** It co-moves
 with duck actuation and cannot serve as a control. The paragraph above is what shipped,
 not what holds.
 
@@ -2419,7 +2446,7 @@ no longer describes this tree. See the 2.7.32 note.
 - The same block said of an unresolvable map that *"there is no way to ask for it from a plugin"*.
   It now points at `dodx_cp_identity_resolved()`.
 
-## [2.7.33] - unreleased
+## [2.7.33] - superseded by the builds above
 
 ### Fixed — `register_message` and `set_msg_block` fail loudly in extension mode (core, #147 option B)
 
