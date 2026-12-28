@@ -50,10 +50,7 @@ static void DODX_OnTraceLine(IVoidHookChain<const float *, const float *, int, e
 static void DODX_OnEdictFree(IVoidHookChain<edict_t *> *chain, edict_t *entity);
 static void DODX_OnSetClientKeyValue(IVoidHookChain<int, char *, const char *, const char *> *chain,
                                       int clientIndex, char *infobuffer, const char *key, const char *value);
-static int DODX_OnRegUserMsg(IHookChain<int, const char *, int> *chain, const char *pszName, int iSize);
 static void DODX_OnInitObjMessage(IVoidHookChain<IMessage *> *chain, IMessage *msg);
-static void DODX_OnClientConnected(IVoidHookChain<IGameClient *> *chain, IGameClient *client);
-static void DODX_OnSV_Spawn_f(IVoidHookChain<> *chain);
 static void DODX_OnSV_DropClient(IVoidHookChain<IGameClient *, bool, const char *> *chain, IGameClient *client, bool crash, const char *reason);
 static void DODX_OnEstablishTimeBase(IVoidHookChain<IGameClient *, struct usercmd_s *, int, int, int> *chain,
                                      IGameClient *cl, struct usercmd_s *cmds, int dropped, int numbackup, int numcmds);
@@ -497,22 +494,10 @@ IGameConfig *g_pGamerulesConfig = nullptr;
 void **g_pGameRulesAddress = nullptr;
 int g_iTeamScoreOffset = 56;  // Default offset from gamedata, may be overridden
 
-// KTP: DoD round-timer field offsets (dodx_get_round_time + diagnostics).
-// Resolved from shipped gamedata in OnPluginsLoaded; -1 = unresolved, the
-// corresponding read is skipped (natives fail soft, never crash).
-int g_iGrRoundTimeOffset = -1;       // CDoDTeamPlay::m_flRoundTime (float)
-int g_iParaTimerPtrOffset = -1;      // CDoDTeamPlay::m_pParaTimer (CDodParaRoundTimer*)
-int g_iParaRoundTimerOffset = -1;    // CDodParaRoundTimer::m_fRoundTimer (float)
-int g_iParaBTimerOffset = -1;        // CDodParaRoundTimer::m_bTimer (bool)
-int g_iRTimerRoundTimeOffset = -1;   // CDodRoundTimer::m_fRoundTime (float)
-int g_iRTimerLengthOffset = -1;      // CDodRoundTimer::m_fTimerLength (float)
-int g_iRTimerBTimerOffset = -1;      // CDodRoundTimer::m_bTimer (bool)
-
 // KTP: DoD half-clock members (dodx_get_round_time). Empirically confirmed
-// against a live mp_clan_restartround go-live via dodx_test_scan_gamerules
-// (2026-07-11): m_flDoDMapTime is the half-clock base the client HUD counts
-// from (0 from map load on pubs; rewritten to the restart-completion gametime
-// by a clan restart), m_flRestartRoundTime is the scheduled restart target
+// against a live mp_clan_restartround go-live: m_flDoDMapTime is the
+// half-clock base the client HUD counts from (0 from map load on pubs; rewritten
+// to the restart-completion gametime by a clan restart), m_flRestartRoundTime is the scheduled restart target
 // (request + mp_clan_timer, written when the restart is requested), and
 // m_bRoundRestarting is the pending flag bridging the two.
 int g_iDoDMapTimeOffset = -1;        // CDoDTeamPlay::m_flDoDMapTime (float)
@@ -600,22 +585,7 @@ const char* get_localinfo( const char* name , const char* def = 0 )
 
 int RegUserMsg_Post(const char *pszName, int iSize)
 {
-	// CORRECTION 2026-09-16: the claim below that this is what actually runs
-	// was wrong. The MF_Log call it described was live across two further
-	// Lane C runs -- including a full dod_anzio match with real combat and
-	// damage, dozens of genuine usermessage registrations -- and produced
-	// zero "[DODX-research]" output every time. This function, like
-	// DODX_OnRegUserMsg above it, does not run in extension mode; dodx's own
-	// Metamod-meta-table-style dispatch (FN_RegUserMsg_Post) apparently isn't
-	// relayed to game modules there either. The confirmed-live, safe
-	// observation point turned out to be amxmodx core's own
-	// PF_RegUserMsg_RH (amxmodx/meta_api.cpp), a dedicated ReHLDS hookchain
-	// amxmodx registers for itself -- and it already answered the "Damage"
-	// question this probe was chasing: DoD 1.3 registers 69 usermessages and
-	// none of them is "Damage". That assumption was carried over from CS/TFC
-	// (which do have one) and never checked against this specific game. See
-	// handover/HITREG_SHOT_DIAGNOSTICS_PHASE1_CLOSEOUT_20260913.md.
-
+	// Metamod only. In extension mode the ids come from core's PF_RegUserMsg_RH.
 	for (int i = 0; g_user_msg[i].name; ++i )
 	{
 		if(!*g_user_msg[i].id && strcmp(g_user_msg[i].name, pszName) == 0)
@@ -1186,44 +1156,11 @@ void OnPluginsLoaded()
 			MF_Log("[DODX] Warning: Could not load gamerules.games: %s", error);
 		}
 
-		// KTP: Resolve DoD round-timer offsets (dodx_get_round_time + the
-		// dodx_test_dump_round_timers diagnostic). The gamedata already ships
-		// all of these (offsets-cdodteamplay.txt, offsets-cdodroundtimer.txt,
-		// offsets-cdodpararoundtimer.txt) — this only consumes what's there.
-		// Gamerules-level fields resolve from either config (gamerules first,
-		// common as fallback); the timer entity classes live in common.games.
-		// Every lookup is optional: a miss leaves the -1 sentinel and the
-		// dependent read is skipped.
+		// KTP: Resolve the offsets behind dodx_get_round_time and dodx_get_score_tick_time
+		// from the shipped gamedata. Every lookup is optional: a miss leaves the -1
+		// sentinel and the dependent read is skipped.
 		{
 			TypeDescription data;
-			if (g_pGamerulesConfig && g_pGamerulesConfig->GetOffsetByClass("CDoDTeamPlay", "m_flRoundTime", &data))
-				g_iGrRoundTimeOffset = data.fieldOffset;
-			else if (g_pCommonConfig && g_pCommonConfig->GetOffsetByClass("CDoDTeamPlay", "m_flRoundTime", &data))
-				g_iGrRoundTimeOffset = data.fieldOffset;
-
-			if (g_pGamerulesConfig && g_pGamerulesConfig->GetOffsetByClass("CDoDTeamPlay", "m_pParaTimer", &data))
-				g_iParaTimerPtrOffset = data.fieldOffset;
-			else if (g_pCommonConfig && g_pCommonConfig->GetOffsetByClass("CDoDTeamPlay", "m_pParaTimer", &data))
-				g_iParaTimerPtrOffset = data.fieldOffset;
-
-			if (g_pCommonConfig)
-			{
-				if (g_pCommonConfig->GetOffsetByClass("CDodParaRoundTimer", "m_fRoundTimer", &data))
-					g_iParaRoundTimerOffset = data.fieldOffset;
-				if (g_pCommonConfig->GetOffsetByClass("CDodParaRoundTimer", "m_bTimer", &data))
-					g_iParaBTimerOffset = data.fieldOffset;
-				if (g_pCommonConfig->GetOffsetByClass("CDodRoundTimer", "m_fRoundTime", &data))
-					g_iRTimerRoundTimeOffset = data.fieldOffset;
-				if (g_pCommonConfig->GetOffsetByClass("CDodRoundTimer", "m_fTimerLength", &data))
-					g_iRTimerLengthOffset = data.fieldOffset;
-				if (g_pCommonConfig->GetOffsetByClass("CDodRoundTimer", "m_bTimer", &data))
-					g_iRTimerBTimerOffset = data.fieldOffset;
-			}
-
-			MF_Log("[DODX] round-timer offsets: gr.flRT=%d gr.pParaTimer=%d para.fRT=%d para.bT=%d rt.fRT=%d rt.fLen=%d rt.bT=%d",
-				g_iGrRoundTimeOffset, g_iParaTimerPtrOffset, g_iParaRoundTimerOffset,
-				g_iParaBTimerOffset, g_iRTimerRoundTimeOffset, g_iRTimerLengthOffset, g_iRTimerBTimerOffset);
-
 			// Half-clock members for dodx_get_round_time (see globals block)
 			IGameConfig *cfgs[2] = { g_pGamerulesConfig, g_pCommonConfig };
 			for (int c = 0; c < 2; c++)
@@ -1882,7 +1819,7 @@ static void DODX_OnEstablishTimeBase(IVoidHookChain<IGameClient *, struct usercm
 	if (!g_bServerActive || !gpGlobals || !cl || !cmds || numcmds <= 0)
 		return;
 
-	// GetId() is 0-based, player index is 1-based (same as DODX_OnClientConnected)
+	// GetId() is 0-based, player index is 1-based
 	int idx = cl->GetId() + 1;
 	if (idx < 1 || idx > gpGlobals->maxClients)
 		return;
@@ -2512,120 +2449,6 @@ static void DODX_OnPlayerPreThink(IVoidHookChain<edict_t *, float> *chain, edict
 		memset(static_cast<void *>(&pPlayer->round), 0, sizeof(pPlayer->round));
 		memset(&pPlayer->weaponsRnd, 0, sizeof(pPlayer->weaponsRnd));
 	}
-}
-
-// KTP: RegUserMsg hook handler - was meant to replace FN_RegUserMsg_Post for
-// extension mode, following the same pattern as DODX_OnClientConnected/
-// DODX_OnEstablishTimeBase (both registered via
-// g_pRehldsHookchains->X()->registerHook(...) near DODX_SetupExtensionHooks).
-//
-// THIS FUNCTION IS DEAD CODE. Confirmed empirically 2026-09-16: a research
-// probe logging unconditionally on every call here (see git history, commit
-// "Widen the RegUserMsg research probe...") produced zero output across
-// multiple Lane C runs, despite dozens of real usermessages registering
-// every single run (Health, TeamScore, etc. all work). Grepping this whole
-// file for "RegUserMsg" turns up only this function's own forward
-// declaration and body -- no `registerHook()` call exists anywhere. Nothing
-// calls it; `chain` is never a real hookchain here because this is never
-// invoked at all. `RegUserMsg_Post` below was once believed to be what
-// actually runs instead -- CORRECTION 2026-09-16: it doesn't either, a
-// further probe there also produced zero output across real Lane C combat
-// (see its own comment). Neither dodx path fires in extension mode. The
-// confirmed-live, safe observation point is amxmodx core's own
-// PF_RegUserMsg_RH (amxmodx/meta_api.cpp) -- a dedicated ReHLDS hookchain
-// amxmodx registers for itself, unrelated to dodx's Metamod-meta-table
-// dispatch. Fixing this (adding the missing registerHook here, or deleting
-// both dead duplicates in favor of relaying from amxmodx core) is real,
-// separate scope -- not attempted here.
-static int DODX_OnRegUserMsg(IHookChain<int, const char *, int> *chain, const char *pszName, int iSize)
-{
-	// Call original first to get the message ID
-	int id = chain->callNext(pszName, iSize);
-
-	// Post-hook logic (same as RegUserMsg_Post)
-	for (int i = 0; g_user_msg[i].name; ++i)
-	{
-		if(!*g_user_msg[i].id && strcmp(g_user_msg[i].name, pszName) == 0)
-		{
-			*g_user_msg[i].id = id;
-
-			if(g_user_msg[i].endmsg)
-				modMsgsEnd[id] = g_user_msg[i].func;
-			else
-				modMsgs[id] = g_user_msg[i].func;
-			break;
-		}
-	}
-
-	return id;
-}
-
-// KTP: ClientConnected hook handler - replaces FN_ClientConnect_Post
-static void DODX_OnClientConnected(IVoidHookChain<IGameClient *> *chain, IGameClient *client)
-{
-	// Call original first
-	chain->callNext(client);
-
-	if (!client)
-		return;
-
-	// KTP: Safety check - gpGlobals must be valid
-	if (!gpGlobals)
-		return;
-
-	// GetId() is 0-based, player index is 1-based
-	int clientIndex = client->GetId() + 1;
-	if (clientIndex < 1 || clientIndex > gpGlobals->maxClients)
-		return;
-
-	CPlayer* pPlayer = GET_PLAYER_POINTER_I(clientIndex);
-
-	// Get edict from IGameClient and ensure player is initialized with edict pointer
-	edict_t* pEdict = client->GetEdict();
-	if (pEdict && !pEdict->free)
-	{
-		// KTP: Calculate g_pFirstEdict using pointer arithmetic
-		// This is the key initialization for extension mode!
-		// Player edicts are at g_pFirstEdict + index, so worldspawn = pEdict - clientIndex
-		if (!g_pFirstEdict)
-		{
-			g_pFirstEdict = pEdict - clientIndex;
-		}
-
-		// Initialize player with edict if not already done
-		if (!pPlayer->pEdict)
-			pPlayer->Init(clientIndex, pEdict);
-	}
-
-	// Determine if bot - check if no net channel (bots don't have network connections)
-	INetChan* netChan = client->GetNetChan();
-	pPlayer->bot = (netChan == nullptr);
-
-	// NOTE: We don't call Connect() here because:
-	// 1. Core AMXX already handles player connection via its own ClientConnected hook
-	// 2. Connect() calls IsBot() which can crash if pEdict isn't fully ready
-	// 3. The IP is already set by core AMXX's player initialization
-	// We only set the bot flag and ensure pEdict is initialized for DODX tracking
-}
-
-// KTP: SV_Spawn_f hook handler - replaces FN_ClientPutInServer_Post
-// This is called when the client sends the "spawn" command to enter the game
-static void DODX_OnSV_Spawn_f(IVoidHookChain<> *chain)
-{
-	// Need to figure out which client is spawning
-	// During SV_Spawn_f, the host_client global points to the spawning client
-	// We can use the current command client from AMXX
-
-	// Call original first
-	chain->callNext();
-
-	// In extension mode, we need another way to get the spawning client
-	// SV_Spawn_f doesn't pass the client directly, it uses host_client internally
-	// For now, we'll rely on messages being sent AFTER the player is marked ingame
-	// The message handler already checks mPlayer->ingame
-
-	// TODO: If we need to mark players ingame earlier, we can hook SV_SendServerinfo
-	// which is called when the client first connects and receives server info
 }
 
 // KTP: PF_changelevel_I hook handler - called BEFORE changelevel happens

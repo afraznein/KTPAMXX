@@ -2879,8 +2879,8 @@ static int PF_RegUserMsg_RH(IRehldsHook_PF_RegUserMsg_I *chain, const char *pszN
 
 	// KTP: this hookchain is the confirmed-live, extension-mode-safe place to
 	// observe every usermessage the game DLL registers -- unlike dodx's own
-	// RegUserMsg_Post/DODX_OnRegUserMsg/GET_USER_MSG_ID, which are all dead
-	// or unsafe there (see moduleconfig.cpp). Verified 2026-09-16 by logging
+	// RegUserMsg_Post/GET_USER_MSG_ID, which are dead or unsafe
+	// there (see moduleconfig.cpp). Verified 2026-09-16 by logging
 	// every (name, iSize) pair through a real Lane C match (dod_anzio, real
 	// combat/damage): DoD 1.3 registers 69 usermessages total and none of
 	// them is named "Damage" -- that assumption in the DODX untapped-signals
