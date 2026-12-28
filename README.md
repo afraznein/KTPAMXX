@@ -171,11 +171,8 @@ cd obj-linux && python3 $(which ambuild)
 |------|-------------|
 | `ktpamx_i386.so` | Main AMXX binary |
 | `dodx_ktp_i386.so` | DoD stats module |
-| `fun_ktp_i386.so` | Fun module |
-| `engine_ktp_i386.so` | Engine module |
-| `fakemeta_ktp_i386.so` | FakeMeta module |
 
-`build_linux.sh` stages only `ktpamx_i386.so` and `dodx_ktp_i386.so` into the server tree — the rest build but KTP does not deploy them.
+`build_linux.sh` stages both into the server tree. No other module is built; `AMBuildScript` lists the ones left out.
 
 ---
 
@@ -191,7 +188,7 @@ The core (`amxmodx/meta_api.cpp`) registers these hooks when running as a ReHLDS
 
 **Engine Functions:** `Cvar_DirectSet`, `PF_RegUserMsg_I`, `PF_changelevel_I`, `PF_precache_model_I`, `AlertMessage`
 
-DODX (`modules/dod/dodx/moduleconfig.cpp`) registers its own: `SV_PlayerRunPreThink`, `PF_TraceLine`, `SV_StartSound`, `ED_Free`.
+DODX (`modules/dod/dodx/moduleconfig.cpp`) registers its own: `SV_PlayerRunPreThink`, `PF_changelevel_I`, `PF_TraceLine`, `SV_EstablishTimeBase`, `SV_StartSound`, `ED_Free`, `SV_ActivateServer`, `SV_DropClient`, `SV_CreatePacketEntities`.
 
 ---
 
@@ -207,7 +204,6 @@ DODX (`modules/dod/dodx/moduleconfig.cpp`) registers its own: `SV_PlayerRunPreTh
 
 **Extension Mode Limitations:**
 - Metamod plugin management unavailable (`LOAD_PLUGIN`, `UNLOAD_PLUGIN`)
-- Fakemeta module's Metamod-specific functions are no-ops
 - `amxx.cfg` and `AutoExecConfig` files run once per process, not on every map change as under Metamod; put a per-map value in a per-map config (`configs/maps/`)
 
 ---
