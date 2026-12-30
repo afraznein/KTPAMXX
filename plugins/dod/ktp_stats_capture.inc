@@ -13,6 +13,7 @@
 // Cap-break attribution reads bounding boxes through dodx natives, NOT fakemeta:
 // `fakemeta.inc` carries `#pragma reqlib fakemeta`, and this fleet's modules.ini
 // lists only amxxcurl/reapi/dodx -- a plugin including it does not LOAD.
+// reapi is in that list, and is used for one thing: reading weapon entities.
 //
 // SELF-CONTAINED BY DESIGN. Everything below declares its own state and reads
 // nothing from stats_logging.sma's globals -- deliberately unlike
@@ -115,13 +116,19 @@
 // a Lane B run -- watch for `[KTP-STATS] dropped` lines -- rather than trust
 // this number; the same rule the line-length budget below already follows.
 #define KSC_BUF_MAX_ENTRIES 128
-// Sized for the longest line we emit: frag_context, with two full player
-// strings (32-char name + userid + steamid + team each, ~70 apiece) plus nine
-// properties plus producer match/half/clocks. A synthetic maximum-width
-// contract line is 764 bytes; 768 preserves it including the NUL terminator.
-// A truncated line does not fail loudly -- it silently loses trailing clocks.
+// Sized for the longest line we emit (frag_context). A truncated line does not
+// fail loudly; it silently loses trailing clocks.
 #define KSC_BUF_LINE_LEN    1024
 #define KSC_BUF_FLUSH_SECS  5.0
+
+// Untracked lines have pools of their own, so nothing without a producer sequence can
+// take a slot a tracked row needs.
+#define KSC_UNTRACKED_BUF_MAX_ENTRIES 128
+// Voice commands and hand signals get a fixed share per player, so one player's cannot
+// take another's. dod.so plays at most one of each a second; the share is that and spare.
+#define KSC_CHATTER_PER_PLAYER 12
+#define KSC_CHATTER_BUF_MAX_ENTRIES (MAX_PLAYERS * KSC_CHATTER_PER_PLAYER)
+#define KSC_CHATTER_LINE_LEN 192
 
 // Life boundaries are control-plane facts. Keep them out of the high-volume
 // damage/frag queue so a hit burst cannot consume their capacity. This queue
@@ -332,6 +339,14 @@ new g_kscBuffer[KSC_BUF_MAX_ENTRIES][KSC_BUF_LINE_LEN]
 new g_kscBufferType[KSC_BUF_MAX_ENTRIES]
 new g_kscBufferOrder[KSC_BUF_MAX_ENTRIES]
 new g_kscBufferCount = 0
+new g_kscUntrackedBuffer[KSC_UNTRACKED_BUF_MAX_ENTRIES][KSC_BUF_LINE_LEN]
+new g_kscUntrackedOrder[KSC_UNTRACKED_BUF_MAX_ENTRIES]
+new g_kscUntrackedCount = 0
+new g_kscChatterBuffer[KSC_CHATTER_BUF_MAX_ENTRIES][KSC_CHATTER_LINE_LEN]
+new g_kscChatterOrder[KSC_CHATTER_BUF_MAX_ENTRIES]
+new g_kscChatterCount = 0
+new g_kscChatterUsed[MAX_PLAYERS + 1]
+new g_kscChatterSkipped = 0
 new g_kscDropped = 0
 // Console-only running total, same lifecycle as g_kscDropped (reset every
 // flush) -- not part of the KTP_CAPTURE_HEALTH schema, so adding it needed
@@ -589,6 +604,7 @@ stock ksc_init() {
 		register_event("AmmoX", "ksc_evt_ammox", "b")
 	// rcon-only: the daemon's gap repair. "ktp_capture_resend <stream> <seq>[,<seq>...]"
 	register_srvcmd("ktp_capture_resend", "ksc_cmd_resend")
+	ksc_gun_init()
 }
 
 // Shot-registration diagnostics are a separate, sampled tier from the shot
@@ -622,7 +638,7 @@ stock bool:ksc_shots_enabled() {
 stock ksc_cfg() {
 	// plugin_cfg, not plugin_init: in extension mode plugin_init runs inside a
 	// hookchain handler, where a repeating set_task intermittently fails to
-	// register. Same reason the stock buffer's task is registered there.
+	// register.
 	set_task(KSC_BUF_FLUSH_SECS, "ksc_flush_task", KSC_TASK_FLUSH, .flags="b")
 	set_task(KSC_ZONE_POLL_SECS, "ksc_zone_poll_task", KSC_TASK_ZONES, .flags="b")
 	set_task(KSC_POSITION_BROADCAST_SECS, "ksc_position_broadcast_task", KSC_TASK_POSITIONS, .flags="b")
@@ -759,8 +775,7 @@ stock ksc_emit_health(const matchid[], half) {
 stock bool:ksc_buffer(const line[], event_type) {
 	g_kscAttempted[event_type]++
 	if (g_kscBufferCount >= KSC_BUF_MAX_ENTRIES) {
-		// Deliberately NOT an inline flush (which is what the stock buffer_log
-		// does when full): this runs in postthink, and a synchronous write here
+		// Deliberately NOT an inline flush: this runs in postthink, and a synchronous write here
 		// is precisely the frame stall the buffering exists to prevent. Drop and
 		// count instead -- the task drains within KSC_BUF_FLUSH_SECS, and a
 		// non-zero counter in the logs is the signal to raise the size.
@@ -787,20 +802,17 @@ stock bool:ksc_buffer(const line[], event_type) {
 
 // Damage/frag/assist/break markers remain useful factual diagnostics when the
 // MatchHandler start forward has fired but DODX has not confirmed the same id.
-// Keep those explicit matchid="-" / half=0 records on the existing async ring,
-// but never assign them a producer sequence or charge them to the pending
-// match's health counters. Buffer order is independent from producer sequence
-// so an untracked marker cannot reorder a tracked life/data marker at flush.
+// Those explicit matchid="-" / half=0 records get no producer sequence, no health
+// counter and no slot in the tracked ring.
 stock bool:ksc_untracked_buffer(const line[]) {
-	if (g_kscBufferCount >= KSC_BUF_MAX_ENTRIES) {
+	if (g_kscUntrackedCount >= KSC_UNTRACKED_BUF_MAX_ENTRIES) {
 		g_kscDropped++
 		return false
 	}
 
-	copy(g_kscBuffer[g_kscBufferCount], KSC_BUF_LINE_LEN - 1, line)
-	g_kscBufferType[g_kscBufferCount] = KSC_EVENT_UNTRACKED
-	g_kscBufferOrder[g_kscBufferCount] = ksc_next_buffer_order()
-	g_kscBufferCount++
+	copy(g_kscUntrackedBuffer[g_kscUntrackedCount], KSC_BUF_LINE_LEN - 1, line)
+	g_kscUntrackedOrder[g_kscUntrackedCount] = ksc_next_buffer_order()
+	g_kscUntrackedCount++
 	return true
 }
 
@@ -827,7 +839,6 @@ stock ksc_close_producer_context() {
 	ksc_objective_reset_all(true)
 	ksc_grenade_cache_clear_all()
 	ksc_break_reset_boundary()
-	ksc_gun_ground_clear()
 	// The census window closes on the half, not on its own timer. The tick after
 	// this one finds no context, so without this the half's last partial window
 	// would be emitted as untracked play.
@@ -1045,28 +1056,45 @@ public ksc_flush_task() {
 }
 
 stock ksc_flush() {
-	// Both capacity pools share one enqueue order. Merge their already ordered
-	// contents so neither queue can jump ahead of the other on the wire. This is
-	// deliberately separate from producer sequence: untracked sentinel records
-	// have sequence=0 and do not belong to a match health stream.
-	new data_i = 0, life_i = 0
-	while (data_i < g_kscBufferCount || life_i < g_kscLifeBufferCount) {
-		if (life_i < g_kscLifeBufferCount &&
-			(data_i >= g_kscBufferCount || g_kscLifeBufferOrder[life_i] < g_kscBufferOrder[data_i])) {
+	// Every pool shares one enqueue order. Merge their already ordered contents so
+	// none can jump ahead of another on the wire. Separate from producer sequence:
+	// untracked records have sequence=0 and belong to no match health stream.
+	new data_i = 0, life_i = 0, untracked_i = 0, chatter_i = 0
+	for (;;) {
+		new data_at = data_i < g_kscBufferCount ? g_kscBufferOrder[data_i] : cellmax
+		new life_at = life_i < g_kscLifeBufferCount ? g_kscLifeBufferOrder[life_i] : cellmax
+		new untracked_at = untracked_i < g_kscUntrackedCount ? g_kscUntrackedOrder[untracked_i] : cellmax
+		new chatter_at = chatter_i < g_kscChatterCount ? g_kscChatterOrder[chatter_i] : cellmax
+		new next_at = min(min(data_at, life_at), min(untracked_at, chatter_at))
+		if (next_at == cellmax)
+			break
+		if (next_at == life_at) {
 			ksc_log_retain(g_kscLifeBuffer[life_i], g_kscLifeBufferType[life_i])
 			g_kscEmitted[g_kscLifeBufferType[life_i]]++
 			life_i++
-		} else {
+		} else if (next_at == data_at) {
 			ksc_log_retain(g_kscBuffer[data_i], g_kscBufferType[data_i])
-			if (g_kscBufferType[data_i] >= 0 && g_kscBufferType[data_i] < KSC_EVENT_COUNT)
-				g_kscEmitted[g_kscBufferType[data_i]]++
+			g_kscEmitted[g_kscBufferType[data_i]]++
 			data_i++
+		} else if (next_at == untracked_at) {
+			ksc_log_retain(g_kscUntrackedBuffer[untracked_i], KSC_EVENT_UNTRACKED)
+			untracked_i++
+		} else {
+			ksc_log_retain(g_kscChatterBuffer[chatter_i], KSC_EVENT_UNTRACKED)
+			chatter_i++
 		}
 	}
 
 	g_kscBufferCount = 0
 	g_kscLifeBufferCount = 0
+	g_kscUntrackedCount = 0
+	g_kscChatterCount = 0
+	arrayset(g_kscChatterUsed, 0, sizeof(g_kscChatterUsed))
 
+	if (g_kscChatterSkipped > 0) {
+		log_amx("[KTP-STATS] skipped %d low-priority line(s) over the per-player share", g_kscChatterSkipped)
+		g_kscChatterSkipped = 0
+	}
 	if (g_kscDropped > 0) {
 		log_amx("[KTP-STATS] dropped %d capture event(s) -- buffer/tracker capacity full", g_kscDropped)
 		g_kscDropped = 0
@@ -2446,7 +2474,6 @@ public ksc_zone_poll_task() {
 		ksc_break_clear_all()
 		ksc_objective_reset_all(false)
 		ksc_grenade_cache_clear_all()
-		ksc_gun_ground_clear()
 		g_kscBreakBaselineSuppressed = true
 		return
 	}
@@ -2478,8 +2505,6 @@ public ksc_zone_poll_task() {
 	}
 	if (suppress_breaks) {
 		ksc_break_clear_all()
-		// A restart removes every dropped gun with the rest of the round's debris.
-		ksc_gun_ground_clear()
 		// A restart/countdown invalidates the old capture-area state just as
 		// authoritatively as it invalidates break candidates. Close any active
 		// attempt against its cached old context, then suppress all lifecycle
@@ -4226,7 +4251,7 @@ stock strtok_seq(const src[], out[], len) {
 // already did -- `voice_bazooka` is nobody's command and reached production as
 // the one unresolved code migration 048 had to explain.
 // NOT a KSC stream: no sequence, no health row, no KSC_CAPABILITIES entry.
-// Untracked buffer, never a direct log_message -- this forward runs inside
+// Its own buffer, never a direct log_message -- this forward runs inside
 // SV_ClientCommand, where synchronous log I/O stalls the frame as it does in
 // postthink.
 // Voice-menu picks (1.33.0). Most players never send `voice_negative`: they open a
@@ -4272,12 +4297,21 @@ stock bool:ksc_is_seeded_chatter(const cmd[]) {
 	return false
 }
 
+// Counted per flush, and not cleared when the slot changes hands: the ring is exactly
+// every slot's share, so a recount would let one slot take another's.
 stock ksc_log_player_action(id, const code[]) {
-	new safe_cmd[40], who[96], line[KSC_BUF_LINE_LEN]
+	if (g_kscChatterUsed[id] >= KSC_CHATTER_PER_PLAYER) {
+		g_kscChatterSkipped++
+		return
+	}
+	g_kscChatterUsed[id]++
+
+	new safe_cmd[40], who[96]
 	ksc_wire_sanitize(code, safe_cmd, charsmax(safe_cmd))
 	ksc_player_str(id, who, charsmax(who))
-	formatex(line, charsmax(line), "^"%s^" triggered ^"%s^"", who, safe_cmd)
-	ksc_untracked_buffer(line)
+	formatex(g_kscChatterBuffer[g_kscChatterCount], KSC_CHATTER_LINE_LEN - 1, "^"%s^" triggered ^"%s^"", who, safe_cmd)
+	g_kscChatterOrder[g_kscChatterCount] = ksc_next_buffer_order()
+	g_kscChatterCount++
 }
 
 public client_command(id) {
@@ -4324,43 +4358,63 @@ public client_command(id) {
 }
 
 // ---------------------------------------------------------------------------
-// Own-weapon kills (1.35.0)
+// Own-weapon kills
 //
-// A hidden fun stat (drew, 2026-10-30): a player killed with THEIR OWN gun -- one
-// they spawned with, dropped (death or the drop key), and somebody else picked up.
-// S10 official matches: 13% of kills use a picked-up gun, ~5-10 a match are the
-// victim's own (coordination research/stats-own-weapon-kills).
+// A hidden fun stat: a player killed with THEIR OWN gun -- one they spawned with,
+// dropped (death or the drop key), and somebody else picked up.
 //
-// No entity identity is needed. DODX's dod_client_weaponpickup is polled off
-// pev->weapons in PreThink and returns early when either side of the diff is 0,
-// so it is silent at spawn and at death and reports exactly the mid-life drops
-// (value 0) and pickups (value 1). The ledger:
-//   spawn  -> every gun the player carries is their own (stamp 0)
-//   death  -> each carried primary goes on the ground list with its stamp
-//   drop   -> same, at the dropper's origin
-//   pickup -> the nearest unclaimed ground gun of that type passes its stamp on
-//   kill   -> stamp == victim's userid -> own_weapon_kill
-// The stamp is the FIRST owner's userid, so it survives any number of hand-offs.
+// The gun is followed as an entity. A dropped weapon_* entity is packed into its
+// weaponbox and the same entity is attached to whoever picks it up; dod.so only
+// moves pev->owner from the player to the box and on to the next player. So the
+// first owner is stamped on the entity index once, and the stamp needs no position,
+// no time limit and no guess about which gun on the ground was taken:
+//   in hand, no stamp       -> the holder's own, or unknown if DODX reported a pickup
+//                              of that type this life (a map gun, or one never seen)
+//   death / drop / not held -> records when and how the first owner lost it
+//   kill                    -> stamp == victim's userid -> own_weapon_kill
+//   ED_Free                 -> the stamp goes with the entity, before the engine can
+//                              hand the index to a new one
+// Everything here only reads the game's entities; nothing is written to them.
 // Weapon ids >= 32 (scoped FG42, folding carbine, scoped Enfield) are outside the
 // 32-bit pev->weapons diff and never report a pickup; none are KTP classes.
 // Untracked like the voice lines: a player-vs-player action (KTPHLStatsX migration
 // 051), no schema change.
 
-#define KSC_GUN_GROUND_MAX  64
-#define KSC_GUN_CLAIM_RADIUS 256.0   // pickup origin to drop origin; nearest wins
-#define KSC_GUN_GROUND_TTL  300.0    // seconds a dropped gun stays claimable
+// The engine never allocates fewer edicts than this by default, and hands out the
+// lowest free index first. A gun above it is not followed, which only loses a credit.
+#define KSC_GUN_ENT_MAX   900
+#define KSC_GUN_NO_STAMP  0
+#define KSC_GUN_UNKNOWN   -1
+#define KSC_GUN_SCAN_TRIES 4         // zone polls that may search for one held gun
 
-new g_kscGunOwner[MAX_PLAYERS + 1][DODMAX_WEAPONS]       // 0 own, >0 first owner's userid, -1 unknown
-new Float:g_kscGunDropAt[MAX_PLAYERS + 1][DODMAX_WEAPONS] // when the first owner lost it
-new bool:g_kscGunDropDeath[MAX_PLAYERS + 1][DODMAX_WEAPONS]
-new g_kscGunCarried[MAX_PLAYERS + 1]                     // primaries bitfield, refreshed by the zone poll
+new g_kscGunFirst[KSC_GUN_ENT_MAX]                       // first owner's userid, or one of the two above
+new Float:g_kscGunLostAt[KSC_GUN_ENT_MAX]                // when the first owner last lost it, 0.0 = never seen
+new bool:g_kscGunLostDeath[KSC_GUN_ENT_MAX]
+new g_kscGunEnt[MAX_PLAYERS + 1][32]                     // the held entity per weapon id, 0 = not known
+new g_kscGunTries[MAX_PLAYERS + 1][32]
+new g_kscGunPicked[MAX_PLAYERS + 1]                      // weapon ids DODX reported as picked up this life
+new bool:g_kscGunFollowing = false
 
-new g_kscGroundWpn[KSC_GUN_GROUND_MAX]                   // 0 = free slot
-new g_kscGroundOwner[KSC_GUN_GROUND_MAX]
-new Float:g_kscGroundDropAt[KSC_GUN_GROUND_MAX]
-new bool:g_kscGroundDeath[KSC_GUN_GROUND_MAX]
-new Float:g_kscGroundAt[KSC_GUN_GROUND_MAX]
-new Float:g_kscGroundPos[KSC_GUN_GROUND_MAX][3]
+stock ksc_gun_init() {
+	arrayset(g_kscGunFirst, KSC_GUN_NO_STAMP, sizeof(g_kscGunFirst))
+	arrayset(g_kscGunLostAt, 0.0, sizeof(g_kscGunLostAt))
+	arrayset(g_kscGunLostDeath, false, sizeof(g_kscGunLostDeath))
+	for (new id = 1; id <= MAX_PLAYERS; id++)
+		ksc_gun_reset_player(id)
+	// Without the free hook a reused index would keep the old gun's owner, so no hook, no stat.
+	g_kscGunFollowing = RegisterHookChain(RH_ED_Free, "ksc_gun_ent_freed") != INVALID_HOOKCHAIN
+	if (!g_kscGunFollowing)
+		log_amx("[KTP-STATS] own-weapon kills off: the entity-free hook did not register")
+}
+
+public ksc_gun_ent_freed(const ent) {
+	if (ent > 0 && ent < KSC_GUN_ENT_MAX) {
+		g_kscGunFirst[ent] = KSC_GUN_NO_STAMP
+		g_kscGunLostAt[ent] = 0.0
+		g_kscGunLostDeath[ent] = false
+	}
+	return HC_CONTINUE
+}
 
 // Guns that drop as a pickup-able weapon. Melee variants fold onto their gun.
 stock ksc_gun_base(wpn) {
@@ -4384,127 +4438,122 @@ stock bool:ksc_gun_is_primary(wpn) {
 	return false
 }
 
-stock ksc_gun_read_carried(id) {
-	new wpns[32], num, carried
-	new bits = get_user_weapons(id, wpns, num)
-	for (new w = 1; w < 32; w++)
-		if ((bits & (1 << w)) && ksc_gun_is_primary(w))
-			carried |= (1 << w)
-	return carried
-}
-
-stock ksc_gun_ground_clear() {
-	arrayset(g_kscGroundWpn, 0, sizeof(g_kscGroundWpn))
-}
-
 stock ksc_gun_reset_player(id) {
-	arrayset(g_kscGunOwner[id], 0, DODMAX_WEAPONS)
-	g_kscGunCarried[id] = 0
-}
-
-// Called on the zone poll: catches the spawn loadout, which no pickup reports.
-stock ksc_gun_poll() {
-	for (new id = 1; id <= MAX_PLAYERS; id++)
-		if (is_user_connected(id) && is_user_alive(id))
-			g_kscGunCarried[id] = ksc_gun_read_carried(id)
-}
-
-stock ksc_gun_put_ground(id, wpn, bool:death) {
-	new Float:origin[3]
-	if (!dodx_get_user_origin(id, origin))
-		return
-	new Float:now = get_gametime()
-	new slot = -1, oldest = 0
-	for (new i = 0; i < KSC_GUN_GROUND_MAX; i++) {
-		if (!g_kscGroundWpn[i] || now - g_kscGroundAt[i] > KSC_GUN_GROUND_TTL) {
-			slot = i
-			break
-		}
-		if (g_kscGroundAt[i] < g_kscGroundAt[oldest])
-			oldest = i
+	for (new w = 0; w < 32; w++) {
+		g_kscGunEnt[id][w] = 0
+		g_kscGunTries[id][w] = 0
 	}
-	if (slot == -1)
-		slot = oldest
-
-	new stamp = g_kscGunOwner[id][wpn]
-	g_kscGroundWpn[slot] = wpn
-	if (stamp == 0) {
-		// Their own gun leaves their hands here.
-		g_kscGroundOwner[slot] = get_user_userid(id)
-		g_kscGroundDropAt[slot] = now
-		g_kscGroundDeath[slot] = death
-	} else {
-		g_kscGroundOwner[slot] = stamp
-		g_kscGroundDropAt[slot] = g_kscGunDropAt[id][wpn]
-		g_kscGroundDeath[slot] = g_kscGunDropDeath[id][wpn]
-	}
-	g_kscGroundAt[slot] = now
-	g_kscGroundPos[slot][0] = origin[0]
-	g_kscGroundPos[slot][1] = origin[1]
-	g_kscGroundPos[slot][2] = origin[2]
-	g_kscGunOwner[id][wpn] = 0
+	g_kscGunPicked[id] = 0
 }
 
-stock ksc_gun_claim(id, wpn) {
-	g_kscGunOwner[id][wpn] = -1
-	new Float:origin[3]
-	if (!dodx_get_user_origin(id, origin))
-		return
-	new Float:now = get_gametime()
-	new best = -1, Float:best_dist = KSC_GUN_CLAIM_RADIUS
-	for (new i = 0; i < KSC_GUN_GROUND_MAX; i++) {
-		if (g_kscGroundWpn[i] != wpn || now - g_kscGroundAt[i] > KSC_GUN_GROUND_TTL)
+// ED_Free leaves the owner on a freed edict and sets nextthink to -1.
+stock bool:ksc_gun_held_by(ent, id) {
+	if (get_entvar(ent, var_owner) != id)
+		return false
+	new Float:next = get_entvar(ent, var_nextthink)
+	return next >= 0.0
+}
+
+stock ksc_gun_scan(id, wpn) {
+	new logname[32], want[40], cls[40]
+	xmod_get_wpnlogname(wpn, logname, charsmax(logname))
+	// dod.so's classname is DODX's log name behind "weapon_" for every gun followed here.
+	formatex(want, charsmax(want), "weapon_%s", logname)
+	for (new e = get_maxplayers() + 1; e < KSC_GUN_ENT_MAX; e++) {
+		if (!ksc_gun_held_by(e, id))
 			continue
-		new Float:d = get_distance_f(origin, g_kscGroundPos[i])
-		if (d <= best_dist) {
-			best = i
-			best_dist = d
+		cls[0] = 0
+		get_entvar(e, var_classname, cls, charsmax(cls))
+		if (equal(cls, want))
+			return e
+	}
+	return 0
+}
+
+// The entity `id` holds as `wpn`, stamped if this is the first time it is seen.
+stock ksc_gun_find(id, wpn) {
+	new ent = g_kscGunEnt[id][wpn]
+	if (ent && ksc_gun_held_by(ent, id))
+		return ent
+	ent = ksc_gun_scan(id, wpn)
+	g_kscGunEnt[id][wpn] = ent
+	if (ent && g_kscGunFirst[ent] == KSC_GUN_NO_STAMP)
+		g_kscGunFirst[ent] = (g_kscGunPicked[id] & (1 << wpn)) ? KSC_GUN_UNKNOWN : get_user_userid(id)
+	return ent
+}
+
+// `id` no longer holds `wpn`. Only the first owner's loss is what the stat reports.
+stock ksc_gun_lost(id, wpn, bool:death) {
+	new ent = g_kscGunEnt[id][wpn]
+	g_kscGunEnt[id][wpn] = 0
+	g_kscGunTries[id][wpn] = 0
+	if (!ent || g_kscGunFirst[ent] != get_user_userid(id))
+		return
+	g_kscGunLostAt[ent] = get_gametime()
+	g_kscGunLostDeath[ent] = death
+}
+
+// Called on the zone poll: sees the spawn loadout, which no pickup reports, and a
+// gun that left while DODX's forward was held for a stats pause.
+stock ksc_gun_poll() {
+	if (!g_kscGunFollowing)
+		return
+	new wpns[32], num, bits
+	for (new id = 1; id <= MAX_PLAYERS; id++) {
+		if (!is_user_connected(id) || !is_user_alive(id))
+			continue
+		num = 0
+		bits = get_user_weapons(id, wpns, num)
+		for (new w = 1; w < 32; w++) {
+			if (g_kscGunEnt[id][w] && !ksc_gun_held_by(g_kscGunEnt[id][w], id))
+				ksc_gun_lost(id, w, false)
+			if (!(bits & (1 << w)) || !ksc_gun_is_primary(w) || g_kscGunEnt[id][w])
+				continue
+			if (g_kscGunTries[id][w] >= KSC_GUN_SCAN_TRIES)
+				continue
+			g_kscGunTries[id][w]++
+			ksc_gun_find(id, w)
 		}
 	}
-	if (best == -1)
-		return
-	g_kscGroundWpn[best] = 0
-	// Picking your own gun back up makes it yours again.
-	g_kscGunOwner[id][wpn] = (g_kscGroundOwner[best] == get_user_userid(id)) ? 0 : g_kscGroundOwner[best]
-	g_kscGunDropAt[id][wpn] = g_kscGroundDropAt[best]
-	g_kscGunDropDeath[id][wpn] = g_kscGroundDeath[best]
 }
 
 public dod_client_weaponpickup(id, weapon, value) {
-	if (id < 1 || id > MAX_PLAYERS || !ksc_gun_is_primary(weapon))
+	if (!g_kscGunFollowing || id < 1 || id > MAX_PLAYERS || weapon < 1 || weapon > 31 || !ksc_gun_is_primary(weapon))
 		return
 	if (value) {
-		ksc_gun_claim(id, weapon)
-		g_kscGunCarried[id] |= (1 << weapon)
+		g_kscGunPicked[id] |= (1 << weapon)
+		g_kscGunEnt[id][weapon] = 0
+		g_kscGunTries[id][weapon] = 0
+		ksc_gun_find(id, weapon)
 	} else {
-		ksc_gun_put_ground(id, weapon, false)
-		g_kscGunCarried[id] &= ~(1 << weapon)
+		ksc_gun_lost(id, weapon, false)
 	}
 }
 
 stock ksc_gun_on_death(killer, victim, wpnindex) {
-	if (victim < 1 || victim > MAX_PLAYERS)
+	if (!g_kscGunFollowing || victim < 1 || victim > MAX_PLAYERS)
 		return
 	new wpn = ksc_gun_base(wpnindex)
-	if (killer >= 1 && killer <= MAX_PLAYERS && killer != victim && wpn > 0 && wpn < DODMAX_WEAPONS
-			&& g_kscGunOwner[killer][wpn] > 0 && g_kscGunOwner[killer][wpn] == get_user_userid(victim)
-			&& ksc_enabled() && is_user_connected(killer) && is_user_connected(victim))
-		ksc_emit_own_weapon_kill(killer, victim, wpn)
+	if (killer >= 1 && killer <= MAX_PLAYERS && killer != victim && wpn > 0 && wpn < 32
+			&& ksc_gun_is_primary(wpn) && ksc_enabled() && is_user_connected(killer) && is_user_connected(victim)) {
+		new ent = ksc_gun_find(killer, wpn)
+		if (ent && g_kscGunFirst[ent] == get_user_userid(victim) && g_kscGunLostAt[ent] > 0.0)
+			ksc_emit_own_weapon_kill(killer, victim, wpn, ent)
+	}
 
 	for (new w = 1; w < 32; w++)
-		if (g_kscGunCarried[victim] & (1 << w))
-			ksc_gun_put_ground(victim, w, true)
-	g_kscGunCarried[victim] = 0
+		if (g_kscGunEnt[victim][w])
+			ksc_gun_lost(victim, w, true)
 }
 
-stock ksc_emit_own_weapon_kill(killer, victim, wpn) {
+stock ksc_emit_own_weapon_kill(killer, victim, wpn, ent) {
 	new killer_str[96], victim_str[96], weapon[32], k_pos[40], v_pos[40]
 	ksc_player_str(killer, killer_str, charsmax(killer_str))
 	ksc_player_str(victim, victim_str, charsmax(victim_str))
 	xmod_get_wpnlogname(wpn, weapon, charsmax(weapon))
-	new Float:since_drop = get_gametime() - g_kscGunDropAt[killer][wpn]
+	new Float:since_drop = get_gametime() - g_kscGunLostAt[ent]
 	new owner_drop[8]
-	copy(owner_drop, charsmax(owner_drop), g_kscGunDropDeath[killer][wpn] ? "death" : "drop")
+	copy(owner_drop, charsmax(owner_drop), g_kscGunLostDeath[ent] ? "death" : "drop")
 
 	// attacker_position / victim_position land in the event row's pos/vpos columns
 	// (doEvent_PlayerPlayerAction). Omitted when unreadable, never "0 0 0".

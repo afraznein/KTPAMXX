@@ -14,27 +14,17 @@
 
 #include <amxmodx>
 #include <dodx>
+#include <reapi>
 #include <ktp_version_reporter>
 
 #define PLUGIN_NAME "Stats Logging"
-#define PLUGIN_VERSION "1.40.0"
+#define PLUGIN_VERSION "1.42.0"
 
 // KTP: extra per-match stat capture for HLStatsX (assists, cap breaks,
 // positions and frag context today; the per-hit damage ledger in a later
 // phase). Self-contained -- it shares no state with this file. See its
 // header for why.
 #include "ktp_stats_capture"
-
-// KTP: Buffered logging to avoid synchronous file I/O during postthink.
-// client_death fires inside SV_RunCmd postthink phase — a single log_message()
-// call can stall the frame 26-122ms due to synchronous fwrite. Instead, we
-// append to a memory buffer and flush periodically from a set_task callback.
-#define LOG_BUFFER_MAX_ENTRIES 32
-#define LOG_BUFFER_LINE_LEN 512
-#define LOG_BUFFER_FLUSH_INTERVAL 5.0
-
-new g_logBuffer[LOG_BUFFER_MAX_ENTRIES][LOG_BUFFER_LINE_LEN]
-new g_logBufferCount = 0
 
 new g_pingSum[MAX_PLAYERS + 1]
 new g_pingCount[MAX_PLAYERS + 1]
@@ -57,18 +47,10 @@ public plugin_init() {
 }
 
 public plugin_cfg() {
-  // KTP: Start periodic flush for buffered log entries.
-  // Registered in plugin_cfg (not plugin_init) because plugin_init fires from
-  // within a hookchain handler in extension mode, where set_task with repeating
-  // flag intermittently fails to register (~10% failure rate).
-  set_task(LOG_BUFFER_FLUSH_INTERVAL, "flush_log_buffer_task", .flags="b")
-
   ksc_cfg()
 }
 
 public plugin_end() {
-  // KTP: Flush any remaining buffered log entries before map change
-  flush_log_buffer()
   ksc_shutdown()
 }
 
@@ -85,31 +67,6 @@ public ktp_half_end(const matchId[], const map[], matchType, half, team1Score, t
 
 public ktp_match_end(const matchId[], const map[], matchType, team1Score, team2Score) {
   ksc_on_match_end(matchId, map)
-}
-
-// KTP: Append a formatted log line to the memory buffer instead of writing to disk.
-// If the buffer is full, flush immediately to avoid data loss.
-stock buffer_log(const line[]) {
-  if (g_logBufferCount >= LOG_BUFFER_MAX_ENTRIES)
-    flush_log_buffer()
-
-  copy(g_logBuffer[g_logBufferCount], LOG_BUFFER_LINE_LEN - 1, line)
-  g_logBufferCount++
-}
-
-// KTP: Flush all buffered log entries to disk. Called from set_task and plugin_end.
-public flush_log_buffer_task() {
-  flush_log_buffer()
-}
-
-stock flush_log_buffer() {
-  if (g_logBufferCount <= 0)
-    return
-
-  for (new i = 0; i < g_logBufferCount; i++)
-    log_message("%s", g_logBuffer[i])
-
-  g_logBufferCount = 0
 }
 
 // KTP: Forward handler for dod_stats_flush(id)
@@ -207,6 +164,9 @@ public client_disconnected(id) {
   // The repeating task must be cleaned up to prevent orphaned tasks that spam
   // errors when the slot is reused by a new player.
   remove_task( id )
+  // Read before the reset: the latency line below needs them, and a later client that
+  // leaves this slot before client_putinserver must not inherit them.
+  new iPingSum = g_pingSum[id], iPingCount = g_pingCount[id]
   g_pingSum[ id ] = g_pingCount[ id ] = 0
 
   // KTP: A live disconnect is a physical life end. Emit it while the engine
@@ -243,17 +203,23 @@ public client_disconnected(id) {
 
   new iTime = get_user_time(id, 1)
 
+  // Too short a stay for getPing to have run: no sample is not a ping of 0.
+  new bool:has_ping = iPingCount > 0
+  new iPing = has_ping ? iPingSum / iPingCount : 0
+
   // KTP: Include match ID in time/latency logs if set
   if (g_matchId[0]) {
     log_message("^"%s<%d><%s><%s>^" triggered ^"time^" (time ^"%d:%02d^") (matchid ^"%s^")",
       szName, iUserid, szAuthid, szTeam, (iTime / 60), (iTime % 60), g_matchId)
-    log_message("^"%s<%d><%s><%s>^" triggered ^"latency^" (ping ^"%d^") (matchid ^"%s^")",
-      szName, iUserid, szAuthid, szTeam, (g_pingSum[id] / (g_pingCount[id] ? g_pingCount[id] : 1)), g_matchId)
+    if (has_ping)
+      log_message("^"%s<%d><%s><%s>^" triggered ^"latency^" (ping ^"%d^") (matchid ^"%s^")",
+        szName, iUserid, szAuthid, szTeam, iPing, g_matchId)
   } else {
     log_message("^"%s<%d><%s><%s>^" triggered ^"time^" (time ^"%d:%02d^")",
       szName, iUserid, szAuthid, szTeam, (iTime / 60), (iTime % 60))
-    log_message("^"%s<%d><%s><%s>^" triggered ^"latency^" (ping ^"%d^")",
-      szName, iUserid, szAuthid, szTeam, (g_pingSum[id] / (g_pingCount[id] ? g_pingCount[id] : 1)))
+    if (has_ping)
+      log_message("^"%s<%d><%s><%s>^" triggered ^"latency^" (ping ^"%d^")",
+        szName, iUserid, szAuthid, szTeam, iPing)
   }
 
   return PLUGIN_CONTINUE

@@ -603,13 +603,6 @@ native dodx_clear_user_cheat_flags(id);
 native dodx_get_user_movetype(id);
 
 /**
- * Debug: check CPlayer state flags for a player index.
- * Returns bitmask: bit0=ingame, bit1=pEdict, bit2=!free, bit3=!FNullEnt
- * A fully valid player returns 15 (0xF).
- */
-native dodx_debug_player_state(id);
-
-/**
  * Send AmmoX message to update client HUD ammo display.
  * Use this after modifying grenade ammo to sync the client HUD.
  *
@@ -663,15 +656,6 @@ native dodx_give_grenade(id, grenade_type);
  *                      observable for that case.
  */
 native dodx_strip_grenade(id, grenade_type);
-
-/**
- * Debug: Dump this map's resolved grenade ammo slots and the player's whole
- * m_rgAmmo array (non-zero entries only) to the server log.
- *
- * @param id  Player index
- * @return    1 on success
- */
-native dodx_debug_dump_ammo(id);
 
 /**
  * Set player class.
@@ -1111,35 +1095,6 @@ native dodx_test_dispatch_client_death(killer, victim, wpnindex, hitplace, TK);
  */
 native dodx_test_dispatch_stats_flush(id);
 
-/**
- * Test/diagnostic-only: log every known DoD round/half-timer candidate field
- * (gamerules CDoDTeamPlay::m_flRoundTime, CDoDTeamPlay::m_pParaTimer ->
- * CDodParaRoundTimer::m_fRoundTimer, plus a classname entity scan dumped at
- * the CDodRoundTimer offsets), each with both derived interpretations
- * (remaining-if-end-time / elapsed-if-start-anchor). One `[DODX] rtdump`
- * line per call plus one `rtdump-ent` line per timer-suspect entity.
- * Read-only and safe on any map in any state. Used to empirically identify
- * the authoritative half-clock field for dodx_get_round_time().
- * Production plugins MUST NOT call this.
- *
- * @return  Number of timer-suspect entities found by the classname scan
- */
-native dodx_test_dump_round_timers();
-
-/**
- * Test/diagnostic-only: change-scanner over the first 576 bytes (the documented CDoDTeamPlay extent) of the gamerules
- * private data. First call snapshots (logs `grscan baseline`); later calls
- * log one `grscan` line per changed dword (offset + old/new as float and
- * int) then refresh the snapshot. Used to locate the real half-clock anchor
- * member in CDoDTeamPlay by diffing across the mp_clan_restartround
- * completion edge. Log volume capped per call. Read-only.
- * Production plugins MUST NOT call this.
- *
- * @return  Number of changed dwords since the previous call, 0 on the
- *          baseline call, -1 if gamerules is unavailable
- */
-native dodx_test_scan_gamerules();
-
 // ==================================================================
 
 // ==================================================================
@@ -1440,7 +1395,7 @@ native dodx_get_shot_target4(id, weapon, target[23]);
  *      judged against present-time positions), bit2 clamped by sv_maxunlag
  *      (pre-clamp latency >= the ceiling), bit3 raw latency over the 1.5 s hard
  *      cap (so [2] is a floor), bit4 target time pushed to realtime, bit5
- *      sv_unlag_estimator on, bit6 interp capped or floored
+ *      sv_unlag_estimator on, bit6 interp capped or floored, bit7 sv_unlag_percmd on
  *  [1] depth, ms, realtime - target time after the clamp, 0-9999
  *  [2] want, ms, the same on the pre-clamp latency, 0-9999; equals [1] unless
  *      bit2 is set
@@ -1705,19 +1660,3 @@ native dodx_get_move_geom(geom[2]);
  * @return  1 on success
  */
 native dodx_reset_move_stats(id);
-
-/**
- * Test/diagnostic-only: log what dodx_get_score_tick_time() is currently
- * seeing — whether a dod_control_point_master exists, whether it is active,
- * its m_fGivePointsTime / m_iGivePointsDelay, and the derived remaining time.
- *
- * That native returns -1.0 on every failure path rather than a fabricated
- * clock, which makes "no scoring countdown" indistinguishable from outside:
- * no master entity, unresolved offsets, an inactive master and an implausible
- * read all look the same. This says which. One `[DODX] scoretick` line per
- * call. Read-only and safe on any map in any state.
- * Production plugins MUST NOT call this.
- *
- * @return  1 if a master was found and dumped, 0 otherwise
- */
-native dodx_test_dump_score_tick();
