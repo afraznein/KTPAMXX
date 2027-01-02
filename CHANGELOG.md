@@ -65,7 +65,7 @@ KTPMatchHandler already does; without it the plugin does not load. No module cha
 `scripts/test_own_weapon_ledger.py` compiles the ledger's Pawn as C++ and runs it against a fake of
 the game's weapon entities, including the positions of a failed Lane B run.
 
-### Removed - dodx: five diagnostic natives and three hook handlers that nothing used
+### Removed - dodx: five diagnostic natives and four hook handlers that nothing used
 
 - `dodx_test_dump_round_timers`, `dodx_test_scan_gamerules`, `dodx_test_dump_score_tick`,
   `dodx_debug_dump_ammo` and `dodx_debug_player_state` are gone from the module and `dodx.inc`. They were
@@ -73,8 +73,9 @@ the game's weapon entities, including the positions of a failed Lane B run.
   that (`dodx_get_round_time`, `dodx_get_score_tick_time`, `dodx_get_grenade_ammo_index`) stay, and so do
   the `dodx_test_dispatch_*` drivers. The `[DODX] round-timer offsets` log line goes with them: the
   offsets it listed had no other reader.
-- `DODX_OnRegUserMsg`, `DODX_OnClientConnected` and `DODX_OnSV_Spawn_f` were never registered with
-  ReHLDS, so they never ran.
+- `DODX_OnRegUserMsg`, `DODX_OnClientConnected`, `DODX_OnSV_Spawn_f` and `DODX_OnSetClientKeyValue` were
+  never registered with ReHLDS, so they never ran. `scripts/test_hook_handlers_registered.py` fails on a
+  handler that nothing registers.
 
 **A plugin compiled against one of the five natives will not load with this module.** No plugin in the
 KTP repos imports one.
