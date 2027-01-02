@@ -192,6 +192,15 @@ jobs:
         run: python3 scripts/test_message_hooks_ext_mode.py
 
       # Selftest first, for the same reason as the gates above.
+      - name: Prove the hook handler registration check discriminates
+        working-directory: KTPAMXX
+        run: python3 scripts/test_hook_handlers_registered.py --selftest
+
+      - name: Test that every dodx hook handler is registered
+        working-directory: KTPAMXX
+        run: python3 scripts/test_hook_handlers_registered.py
+
+      # Selftest first, for the same reason as the gates above.
       - name: Prove the deferred score send checks discriminate
         working-directory: KTPAMXX
         run: python3 scripts/test_score_send_before_pause.py --selftest

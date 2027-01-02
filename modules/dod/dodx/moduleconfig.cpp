@@ -48,8 +48,6 @@ int g_iScoreDeathsOffsetAdjust = 4;
 static void DODX_OnTraceLine(IVoidHookChain<const float *, const float *, int, edict_t *, TraceResult *> *chain,
                               const float *v1, const float *v2, int fNoMonsters, edict_t *e, TraceResult *ptr);
 static void DODX_OnEdictFree(IVoidHookChain<edict_t *> *chain, edict_t *entity);
-static void DODX_OnSetClientKeyValue(IVoidHookChain<int, char *, const char *, const char *> *chain,
-                                      int clientIndex, char *infobuffer, const char *key, const char *value);
 static void DODX_OnInitObjMessage(IVoidHookChain<IMessage *> *chain, IMessage *msg);
 static void DODX_OnSV_DropClient(IVoidHookChain<IGameClient *, bool, const char *> *chain, IGameClient *client, bool crash, const char *reason);
 static void DODX_OnEstablishTimeBase(IVoidHookChain<IGameClient *, struct usercmd_s *, int, int, int> *chain,
@@ -2091,33 +2089,6 @@ static void DODX_OnEdictFree(IVoidHookChain<edict_t *> *chain, edict_t *entity)
 {
 	DODX_RemoveTrackedGrenadeEntity(entity);
 	chain->callNext(entity);
-}
-
-// KTP: SetClientKeyValue hook handler - replaces FN_SetClientKeyValue
-static void DODX_OnSetClientKeyValue(IVoidHookChain<int, char *, const char *, const char *> *chain,
-                                      int clientIndex, char *infobuffer, const char *key, const char *value)
-{
-	// Check to see if its a player and we are setting a model
-	if(strcmp(key, "model") == 0 &&
-		(strcmp(value, "axis-inf") == 0 ||
-		 strcmp(value, "axis-para") == 0 ||
-		 strcmp(value, "us-inf") == 0 ||
-		 strcmp(value, "us-para") == 0 ||
-		 strcmp(value, "brit-inf") == 0))
-	{
-		CPlayer *pPlayer = GET_PLAYER_POINTER_I(clientIndex);
-		if(pPlayer->ingame)
-		{
-			if(pPlayer->setModel())
-			{
-				// Supercede - don't call original
-				return;
-			}
-		}
-	}
-
-	// Call original
-	chain->callNext(clientIndex, infobuffer, key, value);
 }
 
 // KTP: one usercmd's worth of aim + movement, folded into the player's running
